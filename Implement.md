@@ -1,7 +1,7 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Implement.md
 
-Last updated: 2026-03-23
+Last updated: 2026-03-24
 
 ## Current Implementation Map
 
@@ -90,6 +90,7 @@ Last updated: 2026-03-23
 - The `windows-installer` packaging flow now relies on both `--win-shortcut` and `--win-shortcut-prompt` for the main launcher; `--win-shortcut-prompt` alone did not emit a desktop shortcut in the generated MSI.
 - The `dbmcp-mcp` add-launcher properties now explicitly set `win-shortcut=false` and `win-menu=false` so the auxiliary MCP executable does not create desktop or Start menu shortcuts.
 - `LocalLauncherSmokeTest` verifies the generated launcher can perform an actual MCP handshake on Windows.
+- The publishable Git history should remain source-only. Build output under `target/` belongs in local validation or GitHub Release assets, not in normal commits.
 - Codex should decide whether to use subagents based on task complexity, coupling, and parallelizable slices, and should avoid splitting tightly coupled work just because subagents are available.
 
 ### 2026-03-23 - SQL Server Navicat-style browse correction

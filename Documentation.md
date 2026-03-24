@@ -1,7 +1,7 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Documentation.md
 
-Last updated: 2026-03-23
+Last updated: 2026-03-24
 
 ## Durable Project Facts
 
@@ -135,6 +135,7 @@ Last updated: 2026-03-23
 - Updated 2026-03-23: with the WiX 3.14 path restored, the current release artifact is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`, SHA256 `4A153F0A602AF3BEDF74DE2172969254D8E9AAD77CEBEA900900F9D00468DEA4`.
 - Updated 2026-03-23: in the two-step `jpackage` flow used here (`app-image` then `msi`), `--win-shortcut-prompt` alone did not emit a `DesktopFolder` shortcut. Keep `--win-shortcut` on the main MSI command, and explicitly set `win-shortcut=false` plus `win-menu=false` in `dbmcp-mcp.properties` so the auxiliary MCP launcher does not create user-facing shortcuts.
 - Updated 2026-03-23: `mvn clean` is currently blocked by a lock on `target\tools\plink.exe`; if a fully clean rebuild is needed, release that file handle first.
+- Updated 2026-03-24: GitHub rejects this project's packaged outputs when they are committed into normal history because `target\installer\*.msi` exceeds the recommended blob size and packaged runtime files such as `target\jpackage\**\runtime\lib\modules` exceed the hard 100 MiB limit. Keep `target/` ignored in Git, and publish installers through GitHub Releases instead of repository history.
 - Updated 2026-03-21: preview rows must be normalized into plain serializable scalars before they are returned through MCP. Oracle JDBC can surface values such as `oracle.sql.TIMESTAMP`; those should be converted to strings instead of being passed through as driver objects.
 - Updated 2026-03-21: the table-detail preview grid should estimate each column width from the header plus sample values and allow horizontal scrolling, rather than stretching the first short column across most of the pane.
 - Updated 2026-03-21: Trae CN in the current Windows environment appears to parse stdio output as line-delimited JSON rather than MCP `Content-Length` frames; the `TRAE` export target now adds `DBMCP_STDIO_OUTPUT_MODE=jsonl`, and `McpJsonRpcServer` honors that compatibility mode while keeping framed output as the default for other IDEs.
