@@ -1,0 +1,282 @@
+﻿# dbmcp
+
+`dbmcp` 是一个面向中文团队的数据库脱敏与 MCP 配置桌面工具。
+
+当前产品形态：
+
+- Windows 优先的 JavaFX 桌面端
+- Navicat 式三栏对象浏览
+- SQL Server 按 `连接 -> 数据库 -> Schema -> 对象` 浏览，默认隐藏系统库/系统对象，可手动切换显示
+- 按连接配置脱敏规则与自动敏感列识别
+- 导出可直接用于 AI IDE 的本地 MCP 配置
+- 本地 stdio MCP server，供 IDE 按需拉起
+
+## 当前支持的数据库
+
+### 已完成代码接入
+
+- SQL Server
+- Oracle
+- MySQL
+- 达梦
+- PostgreSQL
+- KingbaseES
+- MongoDB
+- Redis
+
+### 当前联调状态
+
+- 已完成真实联调并可用于手工测试：
+  - MySQL
+  - SQL Server 兼容入口（Babelfish）
+  - Oracle
+  - 达梦
+  - MongoDB
+  - PostgreSQL
+  - Redis
+- 已完成代码接入和驱动集成，但本轮不以 live 验证作为阻塞项：
+  - KingbaseES
+
+说明：
+
+- 产品在 UI 中仍只保留一个 `SQL Server` 类型，主支持目标是微软官方 SQL Server。
+- 当前 `192.168.141.128:1433` 只是 Babelfish 兼容入口，用于联调和回归，不单独拆成新数据库类型。
+- SQL Server 连接如果留空“数据库名”，左侧会先枚举当前账号可访问的数据库；如果填写数据库名，则固定只浏览该数据库。
+- SQL Server 默认隐藏 `master / model / msdb / tempdb`、`sys / INFORMATION_SCHEMA / guest / db_*` 这类系统对象，可通过左侧“显示系统对象”开关临时查看。
+- MongoDB 和 Redis 已按非关系型方式接入桌面端，但 MCP 工具层仍兼容现有 `load_schemas / load_tables / load_columns / preview_data` 合同。
+
+## 非关系型映射约定
+
+### MongoDB
+
+- 桌面端：`数据库 -> 集合 -> 字段`
+- MCP 兼容映射：
+  - `schema = database`
+  - `table = collection`
+  - `column = flattened field path`
+- 嵌套字段会拍平成点路径，例如 `contact.phone`
+- 数组和嵌套对象统一转为紧凑 JSON 字符串进入预览和 MCP
+
+### Redis
+
+- 桌面端：`逻辑库 -> 键类型 -> 键`
+- MCP 兼容映射：
+  - `schema = db0 / db1 / ...`
+  - `table = key`
+  - `column = 键类型对应字段或合成列`
+- 当前重点支持：
+  - `STRING`
+  - `HASH`
+  - `LIST`
+  - `SET`
+  - `ZSET`
+
+## 脱敏行为
+
+当前脱敏策略已经切换为：
+
+- 未命中任何规则时：默认可见
+- 自动命中敏感列时：使用内置部分脱敏模板
+- 手工规则始终优先
+
+优先级：
+
+- `手工规则 > 自动敏感模板 > 默认可见`
+
+内置模板示例：
+
+- 手机号：`13912346124 -> 139****6124`
+- 邮箱：`8573217@example.com -> 85****7@e******.com`
+- 文本里嵌入的多个邮箱也会逐个部分脱敏，并尽量保留域名首字和常见后缀层级
+- 身份证、QQ、微信、地址也都有对应模板
+
+## MCP 导出
+
+当前导出目标：
+
+- Kiro
+- Cursor
+- Trae
+- Claude Code
+- Codex
+
+导出策略已按目标分别适配：
+
+- Kiro：`mcpServers` JSON
+- Cursor：`mcpServers` JSON，并显式带 `type: "stdio"`
+- Trae：JSON 形态，并附带 `DBMCP_STDIO_OUTPUT_MODE=jsonl`
+- Claude Code：`.mcp.json` 兼容形态，并显式带 `type: "stdio"`
+- Codex：`config.toml` 片段
+
+## 2026-03-21 手工复测样本
+
+当前保留的 release-style 样本对象如下：
+
+- MySQL：`appdb.DBMCP_UI_PREVIEW_SAMPLE`
+- SQL Server 兼容入口（Babelfish）：`master.dbo.DBMCP_UI_PREVIEW_SAMPLE`
+- Oracle：`DBMCP.DBMCP_UI_PREVIEW_SAMPLE`
+- 达梦：`SYSDBA.DBMCP_UI_PREVIEW_SAMPLE`
+- MongoDB：`appdb.dbmcp_ui_preview_sample`
+- Redis：
+  - `db0:dbmcp_ui_preview_string`
+  - `db0:dbmcp_ui_preview_hash`
+  - `db0:dbmcp_ui_preview_list`
+  - `db0:dbmcp_ui_preview_set`
+  - `db0:dbmcp_ui_preview_zset`
+- PostgreSQL 计划样本表：`public.dbmcp_ui_preview_sample`
+
+统一敏感字段语义：
+
+- `PHONE_NO`
+- `EMAIL`
+- `ID_CARD_NO`
+- `QQ_NO`
+- `WECHAT_ID`
+- `CONTACT_ADDRESS`
+
+## 运行环境
+
+- JDK 21
+- Maven 3.9.14
+- JavaFX
+
+JDK 路径：
+
+```powershell
+$env:JAVA_HOME='D:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot'
+$env:Path="$env:JAVA_HOME\bin;$env:Path"
+```
+
+Maven 路径：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -version
+```
+
+## 启动
+
+启动桌面端：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -f D:\CodexsProjects\dbmcp\pom.xml javafx:run
+```
+
+构建后的无控制台桌面启动器：
+
+```powershell
+D:\CodexsProjects\dbmcp\target\dbmcp.cmd
+```
+
+启动 MCP server：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q -f D:\CodexsProjects\dbmcp\pom.xml exec:java -Dexec.mainClass=cn.dbmcp.Main -Dexec.args="mcp"
+```
+
+## 维护与验证命令
+
+编译：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q resources:resources compiler:compile
+```
+
+生成/刷新本地启动器：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q -DskipTests compile
+```
+
+完整测试：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q resources:resources compiler:compile resources:testResources compiler:testCompile surefire:test
+```
+
+刷新本地 launcher 运行时依赖：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/lib
+```
+
+桌面快烟测：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q "-Dtest=cn.dbmcp.ui.MainWindowSmokeTest" test
+```
+
+可选 live UI 测试：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q "-Dtest=cn.dbmcp.ui.MainWindowLiveDbClickFlowTest" "-Ddbmcp.liveUiTest=true" test
+```
+
+MongoDB 冒烟：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q -Dexec.mainClass=cn.dbmcp.tools.ConnectionSmokeMain -Dexec.args="--dbType MONGODB --host 192.168.141.128 --port 27017 --database appdb --table dbmcp_ui_preview_sample" exec:java
+```
+
+全量样本播种：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q -Dexec.mainClass=cn.dbmcp.tools.SeedSupportedDbSamplesMain exec:java
+```
+
+发版前手工验收清单：
+
+- [ReleaseChecklist.md](D:/CodexsProjects/dbmcp/ReleaseChecklist.md)
+
+## 已知注意点
+
+- 如果桌面程序或 IDE 正在占用 `target/lib` 中的 jar，Windows 下 Maven 可能在运行时依赖复制阶段报文件锁错误；先关闭桌面程序和相关 MCP 进程再重试。
+- `javafx:run` 和直接 `java.exe -cp ... cn.dbmcp.Main` 都属于开发态启动方式，会带控制台窗口；发版或日常手工启动桌面端时，优先使用 `target\dbmcp.cmd`，它会走 `javaw.exe`。
+- `target\dbmcp.cmd` 和 `target\dbmcp-mcp.cmd` 是在 Maven `compile` 生命周期里生成的；如果你只跑 `compiler:compile`，代码会编译，但启动脚本不一定会刷新。
+- 当前 VM 只有 2.6 GiB 内存，同时保留 MySQL / Babelfish / Oracle / PostgreSQL / Redis 容器容易把内存和 swap 吃满。需要验证 PostgreSQL / Redis 时，先停掉 `dbmcp-mysql`、`dbmcp-babelfish`、`dbmcp-oracle`，再启动 `dbmcp-postgres` 和 `dbmcp-redis`。
+- KingbaseES 这轮已经完成代码接入和驱动集成，但没有把 license 相关的 live 部署作为发版阻塞项。
+- Trae CN 需要 `DBMCP_STDIO_OUTPUT_MODE=jsonl`，导出配置已经自动附带该环境变量。
+
+## Windows Installer Release
+
+The primary employee-facing release artifact is now a Windows `.msi`, not the raw `target\` launchers.
+
+Build the app-image first when you want to validate the packaging path without WiX:
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q -Pwindows-installer -DskipTests -Ddbmcp.skip.msi=true package
+```
+
+Build the final installer on a WiX-enabled machine:
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q -Pwindows-installer -DskipTests package
+```
+
+Expected release output:
+- `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`
+
+Notes:
+- the installer embeds Java 21 and does not rely on an employee-managed JRE
+- the installer now defaults to a per-user Windows install, so it does not require administrator elevation
+- installed desktop builds should start from the Start menu entry for `dbmcp`
+- installed MCP exports should prefer the packaged `dbmcp-mcp.exe`
+- `target\dbmcp.cmd` and `target\dbmcp-mcp.cmd` remain development-time launchers
+- the current release artifact on this machine is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`
+- the current verified install target is `D:\dbmcp`
+
+Automatic masking additions in the current build:
+- name-like columns only auto-match within configured scope rules; the default `NAME` scope is `BIZ_*`.`name` and `SYS_USER`.`name`
+- password-like columns such as `password`, `pwd`, `登录密码` now default to fixed `******`
+- account identifier columns such as `account`, `employee_no`, `zgh`, `职工号` now use a dedicated partial-mask template
+
+
+## 0.1.3 名称类自动脱敏范围化
+
+`NAME` 类在 `0.1.3` 的默认策略会进一步收紧为“仅在范围规则命中时自动识别”。当前默认范围规则是：
+
+- `table=BIZ_*;column=name`
+- `table=SYS_USER;column=name`
+
+范围规则使用大小写不敏感的 `*` 通配符，空值表示不限。业务如果还有其他命名约定，仍然可以通过全局敏感关键词和范围规则继续扩展。
+
+这意味着名称类不再默认全局命中 `project_name`、`paper_title` 这类列；如果你希望它们脱敏，需要显式补充对应的范围规则。
