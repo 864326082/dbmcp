@@ -563,3 +563,13 @@ Last updated: 2026-03-25
   - No `dbmcp-mcp` Start menu shortcut was created
 - Follow-up:
   - If release sign-off still wants eyes-on GUI confirmation, do one manual click-through from the installed `D:\dbmcp\dbmcp.exe` build rather than the workspace launcher.
+
+### 2026-03-25 - add repository MIT license metadata
+
+- Goal: make the repository explicitly open-source by adding a standard MIT license file and matching project metadata.
+- Files touched: `LICENSE`, `README.md`, `pom.xml`, `Documentation.md`, `Implement.md`.
+- Key decisions:
+  - Use the standard MIT License template so GitHub can recognize the repository license automatically.
+  - Use `LeeTom208` as the copyright holder, matching the configured Git author identity on this workstation.
+  - Keep the README wording minimal and expose the same license through Maven metadata.
+- Validation: not run; this change only adds repository/license metadata and does not affect runtime behavior.

@@ -8,6 +8,7 @@ Last updated: 2026-03-25
 - Runtime: Java 21
 - JDK path used for validation: `D:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot`
 - Project name: `dbmcp`
+- Repository license: `MIT`
 - Build tool: Maven 3.9.14 at `D:\apache-maven-3.9.14\bin\mvn.cmd`
 - Desktop UI: JavaFX
 - Local state store: SQLite
@@ -135,6 +136,7 @@ Last updated: 2026-03-25
 - Updated 2026-03-23: this workstation still has a working WiX 3.14 tool payload at `C:\Users\LeeTo\AppData\Local\dbmcp-tools\wix314-bin`. The default shell `PATH` may surface WiX v6 first, so prepend the WiX 3.14 directory before running the `windows-installer` profile.
 - Updated 2026-03-25: with the WiX 3.14 path restored, the current release artifact is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`, SHA256 `1775BA77F6781889B4EFDC9C5B28A7E3453277B994779A57DD199BD4DC99F0A8`.
 - Updated 2026-03-25: this workstation's installed build at `D:\dbmcp` was still `0.1.2` before the final release smoke. It has now been upgraded in place to `0.1.4`, and both installed launchers plus the installed MCP handshake report `0.1.4`.
+- Updated 2026-03-25: the repository root now includes a standard MIT `LICENSE` file, and `README.md` plus `pom.xml` expose the same license metadata for GitHub and Maven consumers.
 - Updated 2026-03-23: in the two-step `jpackage` flow used here (`app-image` then `msi`), `--win-shortcut-prompt` alone did not emit a `DesktopFolder` shortcut. Keep `--win-shortcut` on the main MSI command, and explicitly set `win-shortcut=false` plus `win-menu=false` in `dbmcp-mcp.properties` so the auxiliary MCP launcher does not create user-facing shortcuts.
 - Updated 2026-03-23: `mvn clean` is currently blocked by a lock on `target\tools\plink.exe`; if a fully clean rebuild is needed, release that file handle first.
 - Updated 2026-03-24: GitHub rejects this project's packaged outputs when they are committed into normal history because `target\installer\*.msi` exceeds the recommended blob size and packaged runtime files such as `target\jpackage\**\runtime\lib\modules` exceed the hard 100 MiB limit. Keep `target/` ignored in Git, and publish installers through GitHub Releases instead of repository history.

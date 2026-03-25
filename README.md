@@ -322,3 +322,7 @@ Automatic masking additions in the current build:
 范围规则使用大小写不敏感的 `*` 通配符，空值表示不限。业务如果还有其他命名约定，仍然可以通过全局敏感关键词和范围规则继续扩展。
 
 这意味着名称类不再默认全局命中 `project_name`、`paper_title` 这类列；如果你希望它们脱敏，需要显式补充对应的范围规则。
+
+## License
+
+本项目采用 [MIT License](LICENSE) 开源。
