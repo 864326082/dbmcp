@@ -8,6 +8,7 @@ import cn.dbmcp.core.service.ConnectionService;
 import cn.dbmcp.core.service.CryptoService;
 import cn.dbmcp.core.service.ExportService;
 import cn.dbmcp.core.service.MetadataService;
+import cn.dbmcp.core.service.WriteService;
 import cn.dbmcp.core.store.ProfileRepository;
 import cn.dbmcp.core.store.SQLiteProfileRepository;
 
@@ -23,6 +24,7 @@ public final class AppContext implements AutoCloseable {
     private final ConnectionService connectionService;
     private final MetadataService metadataService;
     private final ExportService exportService;
+    private final WriteService writeService;
     private final ExecutorService executorService;
     private AppSettings settings;
     private SensitiveColumnSettings sensitiveColumnSettings;
@@ -33,6 +35,7 @@ public final class AppContext implements AutoCloseable {
                        ConnectionService connectionService,
                        MetadataService metadataService,
                        ExportService exportService,
+                       WriteService writeService,
                        ExecutorService executorService,
                        AppSettings settings,
                        SensitiveColumnSettings sensitiveColumnSettings) {
@@ -42,6 +45,7 @@ public final class AppContext implements AutoCloseable {
         this.connectionService = connectionService;
         this.metadataService = metadataService;
         this.exportService = exportService;
+        this.writeService = writeService;
         this.executorService = executorService;
         this.settings = settings;
         this.sensitiveColumnSettings = sensitiveColumnSettings;
@@ -61,12 +65,13 @@ public final class AppContext implements AutoCloseable {
         ConnectionService connectionService = new ConnectionService(adapterFactory, repository);
         MetadataService metadataService = new MetadataService(repository, connectionService);
         ExportService exportService = new ExportService(paths.applicationDir(), paths.projectRoot(), settings);
+        WriteService writeService = new WriteService(repository, connectionService);
         ExecutorService executorService = Executors.newFixedThreadPool(4, runnable -> {
             Thread thread = new Thread(runnable, "dbmcp-worker");
             thread.setDaemon(true);
             return thread;
         });
-        return new AppContext(paths, cryptoService, repository, connectionService, metadataService, exportService, executorService, settings, sensitiveColumnSettings);
+        return new AppContext(paths, cryptoService, repository, connectionService, metadataService, exportService, writeService, executorService, settings, sensitiveColumnSettings);
     }
 
     public AppPaths paths() {
@@ -93,6 +98,10 @@ public final class AppContext implements AutoCloseable {
         return exportService;
     }
 
+    public WriteService writeService() {
+        return writeService;
+    }
+
     public ExecutorService executorService() {
         return executorService;
     }
@@ -106,8 +115,8 @@ public final class AppContext implements AutoCloseable {
     }
 
     public void updateSettings(AppSettings settings) throws Exception {
-        this.settings = settings;
         repository.saveAppSettings(settings);
+        this.settings = settings;
         exportService.updateSettings(settings);
     }
 

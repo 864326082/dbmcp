@@ -1,7 +1,7 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Implement.md
 
-Last updated: 2026-03-24
+Last updated: 2026-03-25
 
 ## Current Implementation Map
 
@@ -445,3 +445,121 @@ Last updated: 2026-03-24
 - Key decisions: reuse the same local WiX 3.14 path and rebuild in-place as `0.1.3`; keep installer validation lightweight here because full regression had already passed before packaging.
 - Validation: `D:\apache-maven-3.9.14\bin\mvn.cmd -q "-Dtest=cn.dbmcp.core.service.MaskTemplateEngineTest,cn.dbmcp.core.service.MaskingServiceTest,cn.dbmcp.core.service.MetadataServiceTest,cn.dbmcp.ui.MainWindowLiveDbClickFlowTest" test`, `D:\apache-maven-3.9.14\bin\mvn.cmd -q test`, `D:\apache-maven-3.9.14\bin\mvn.cmd -q -Pwindows-installer -DskipTests package` with `PATH` prefixed by `C:\Users\LeeTo\AppData\Local\dbmcp-tools\wix314-bin`; output `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`; SHA256 `4A153F0A602AF3BEDF74DE2172969254D8E9AAD77CEBEA900900F9D00468DEA4`.
 - Follow-up: install this rebuilt MSI on the target machine and manually verify the updated email masking examples in the real desktop preview, especially free-text values containing more than one mailbox.
+
+### 2026-03-24 - phase-2 MCP write design notes
+
+- Goal: capture the recommended architecture for a future MCP write phase before code work starts.
+- Files likely to change when implementation begins: `src/main/java/cn/dbmcp/config/AppSettings.java`, `src/main/java/cn/dbmcp/app/AppContext.java`, `src/main/java/cn/dbmcp/core/store/ProfileRepository.java`, `src/main/java/cn/dbmcp/core/store/SQLiteProfileRepository.java`, `src/main/java/cn/dbmcp/mcp/McpJsonRpcServer.java`, `src/main/java/cn/dbmcp/ui/NavicatWorkspaceWindow.java`, `src/main/java/cn/dbmcp/core/adapter/DatabaseAdapter.java`, adapter implementations, MCP tests, and UI smoke tests.
+- Key decisions:
+  - Keep the permission check server-side. Exported MCP config should not be treated as the source of truth for write permission.
+  - The current MCP server is launched as a separate process and loads `AppContext` from disk on startup, so a future write gate must not rely only on in-memory desktop state.
+  - Recommended permission shape is `global desktop switch` plus `per-profile allow-write switch`, with effective permission = both enabled. This is safer than a single global switch because exported MCP configs already bind to one profile via `DBMCP_PROFILE_ID`.
+  - If the implementation wants write permission to react while an IDE-kept MCP process is still alive, `McpJsonRpcServer` should re-read persisted write settings on each write-tool call instead of trusting only the startup snapshot in `context.settings()`.
+  - Prefer a narrow first release. A relational-first write path is much cheaper than forcing one cross-engine mutation contract for JDBC + MongoDB + Redis in the first cut.
+  - If raw SQL is introduced, keep it explicitly high-risk, gate it behind the desktop switch, and consider a dry-run / confirm flow plus local audit logging because this product currently has no write audit surface.
+- Validation: not run; this session only captured design guidance and pitfalls for the future implementation.
+- Follow-up: when phase-2 coding starts, decide whether the first shipped scope is `relational write only` or `full eight-engine write support`, and lock the MCP tool contract before updating README / user help.
+
+### 2026-03-25 - phase-2 relational MCP write implementation
+
+- Goal: ship the first controlled MCP write path with persisted desktop authorization, conservative SQL analysis, DDL confirmation, local audit logging, and UI/MCP/test coverage.
+- Files touched: `README.md`, `src/main/java/cn/dbmcp/app/AppContext.java`, `src/main/java/cn/dbmcp/config/AppSettings.java`, `src/main/java/cn/dbmcp/core/adapter/AbstractJdbcAdapter.java`, `src/main/java/cn/dbmcp/core/adapter/DatabaseAdapter.java`, `src/main/java/cn/dbmcp/core/model/McpWriteAudit.java`, `src/main/java/cn/dbmcp/core/model/SqlChangeAnalysis.java`, `src/main/java/cn/dbmcp/core/model/SqlRiskLevel.java`, `src/main/java/cn/dbmcp/core/model/SqlStatementClass.java`, `src/main/java/cn/dbmcp/core/model/WriteExecutionResult.java`, `src/main/java/cn/dbmcp/core/service/SqlChangeAnalyzer.java`, `src/main/java/cn/dbmcp/core/service/WriteService.java`, `src/main/java/cn/dbmcp/core/store/ProfileRepository.java`, `src/main/java/cn/dbmcp/core/store/SQLiteProfileRepository.java`, `src/main/java/cn/dbmcp/mcp/McpJsonRpcServer.java`, `src/main/java/cn/dbmcp/ui/NavicatWorkspaceWindow.java`, `src/test/java/cn/dbmcp/core/service/MetadataServiceTest.java`, `src/test/java/cn/dbmcp/core/service/SqlChangeAnalyzerTest.java`, `src/test/java/cn/dbmcp/core/service/WriteServiceTest.java`, `src/test/java/cn/dbmcp/core/store/SQLiteProfileRepositoryTest.java`, `src/test/java/cn/dbmcp/mcp/McpJsonRpcServerTest.java`, `src/test/java/cn/dbmcp/ui/MainWindowSmokeTest.java`, `Plan.md`, `Implement.md`, `Documentation.md`.
+- Key decisions:
+  - Keep the permission model as `global desktop switch + per-profile switch`, both defaulting to off and both required for execution.
+  - Keep the external MCP surface raw-SQL-based for speed, but introduce a reusable internal `SqlChangeAnalyzer` so future structured tools can share the same gatekeeping rules.
+  - Limit the first write release to relational engines only, even though the UI-level authorization copy is global.
+  - Require `confirmed=true` for every DDL execution, while DML remains single-step once desktop permissions are enabled.
+  - Save only normalized-SQL hashes plus metadata in `mcp_write_audit`; do not persist raw SQL text.
+  - Re-read persisted app/profile write settings on every `execute_change_sql` / `validate_change_sql` call instead of trusting `context.settings()` snapshots.
+- Implementation notes:
+  - `SqlChangeAnalyzer` strips comments/strings conservatively, rejects multi-statement input, blocks transaction/privilege/query verbs, blocks account/database-level DDL, and currently allows only clearly classifiable `ALTER ... ADD` / `ALTER ... DROP`.
+  - `WriteService` delegates execution only to adapters that explicitly support write SQL. The JDBC base adapter now wraps execution in `autoCommit=false`, commits on success, and rolls back on failure.
+  - Desktop UI now exposes `#global-mcp-write-checkbox` and `#profile-mcp-write-checkbox` beside the MCP export area, with Chinese-first guidance explaining the confirm-first DDL workflow.
+  - Export/help copy now states that MCP export only launches the server and never grants write permission by itself.
+- Validation:
+  - `D:\apache-maven-3.9.14\bin\mvn.cmd -q -DskipTests compile`
+  - `D:\apache-maven-3.9.14\bin\mvn.cmd -q test`
+- Follow-up:
+  - Run one manual relational write smoke through a real IDE-driven MCP session, especially to confirm that desktop toggle changes take effect against an already-running MCP process.
+  - Decide later whether to extend DDL classification beyond the current fail-closed `ALTER ... ADD / DROP` coverage or to add higher-level structured tools instead.
+
+### 2026-03-25 - live PostgreSQL MCP write verification
+
+- Goal: verify the shipped MCP write surface against a real relational database instead of stopping at unit and repository-level tests.
+- Environment used: PostgreSQL 16 on `192.168.141.128:5432`, database `appdb`, schema `public`, username `dbmcp`, password `dbmcp123` (already recorded in `vm上面安装的数据库.md`).
+- Verification performed:
+  - Confirmed baseline connectivity with `java -cp "target\\classes;target\\lib\\*" cn.dbmcp.tools.ConnectionSmokeMain --dbType POSTGRESQL --host 192.168.141.128 --port 5432 --database appdb --schema public --username dbmcp --password dbmcp123 --table dbmcp_ui_preview_sample`.
+  - Ran an ad-hoc isolated MCP smoke harness (temporary file outside the repo) that created a local saved profile, enabled the desktop write gates in SQLite, and exercised:
+    - `validate_change_sql` for `CREATE`, `ALTER ... ADD`, and `DROP`
+    - `execute_change_sql` rejection for DDL without `confirmed=true`
+    - successful `CREATE -> INSERT -> UPDATE -> ALTER -> DELETE -> DROP` against a temporary table in `public`
+    - post-operation verification through live PostgreSQL queries
+    - audit verification showing 6 successful `mcp_write_audit` rows, with 3 `confirmed_by_client=1` DDL rows
+  - Ran a second ad-hoc long-lived MCP harness using a single server process over piped JSONL I/O and confirmed that changing persisted write settings between requests immediately changed `validate_change_sql` / `execute_change_sql` behavior without restarting the server.
+- Key outcomes:
+  - The current MCP write contract works end-to-end on live PostgreSQL.
+  - `confirmed=true` is enforced for DDL in the real server path, not just in unit tests.
+  - The server-side “re-read persisted settings per call” design is now live-verified, not only reasoned about.
+- Follow-up:
+  - Still do one GUI click-through of the desktop write toggles and export/help copy on a real relational connection, because this live smoke drove the persistence layer programmatically rather than through JavaFX controls.
+
+### 2026-03-25 - live JavaFX PostgreSQL write-toggle verification
+
+- Goal: close the remaining GUI coverage gap for phase-2 MCP write by exercising the desktop write toggles and guidance copy through the real JavaFX shell against PostgreSQL.
+- Files touched: `src/test/java/cn/dbmcp/ui/MainWindowLiveDbClickFlowTest.java`, `Plan.md`, `Implement.md`, `Documentation.md`, `ReleaseChecklist.md`.
+- Key decisions:
+  - Reuse the existing opt-in live database JavaFX flow instead of adding a second dedicated GUI test class, so one test now covers connection info, MCP export preview, write toggles, schema/object drill-down, preview rows, and manual rule refresh in one pass.
+  - Make the live test assert both desktop write checkboxes persist back to SQLite before continuing with the rest of the object workflow.
+  - Check for `validate_change_sql` and `confirmed=true` guidance in both the main connection pane and the export preview dialog so the user-facing confirm-first DDL contract stays covered.
+  - Align the test's schema selector helper with `NavigationEntry.cellId()`: schema node ids always include a catalog slot, and non-SQL Server trees therefore use the `empty-<schema>` shape.
+- Validation:
+  - `D:\apache-maven-3.9.14\bin\mvn.cmd -q resources:resources compiler:compile resources:testResources compiler:testCompile surefire:test "-Dtest=cn.dbmcp.ui.MainWindowLiveDbClickFlowTest" "-Ddbmcp.liveUiTest=true" "-Ddbmcp.liveUiDbType=POSTGRESQL" "-Ddbmcp.liveUiHost=192.168.141.128" "-Ddbmcp.liveUiPort=5432" "-Ddbmcp.liveUiDatabase=appdb" "-Ddbmcp.liveUiSchema=public" "-Ddbmcp.liveUiUsername=dbmcp" "-Ddbmcp.liveUiPassword=dbmcp123" "-Ddbmcp.liveUiTable=dbmcp_ui_preview_sample" "-Ddbmcp.liveUiExpectedRows=3"`
+  - `D:\apache-maven-3.9.14\bin\mvn.cmd -q test`
+- Follow-up:
+  - The remaining release-time gap is human eyes-on manual smoke (`javafx:run` or installed build), not automated regression coverage.
+
+### 2026-03-25 - phase-2 MCP write release-hardening and 0.1.4 packaging
+
+- Goal: close the final release-review blockers on the new MCP write feature, then cut a fresh `0.1.4` installer artifact.
+- Files touched: `pom.xml`, `README.md`, `ReleaseChecklist.md`, `Plan.md`, `Implement.md`, `Documentation.md`, `src/main/java/cn/dbmcp/app/AppContext.java`, `src/main/java/cn/dbmcp/core/service/WriteService.java`, `src/main/java/cn/dbmcp/mcp/McpJsonRpcServer.java`, `src/test/java/cn/dbmcp/core/service/SqlChangeAnalyzerTest.java`, `src/test/java/cn/dbmcp/core/service/WriteServiceTest.java`, `src/test/java/cn/dbmcp/mcp/McpJsonRpcServerTest.java`, `src/test/java/cn/dbmcp/ui/MainWindowSmokeTest.java`.
+- Key decisions:
+  - Treat local audit persistence as best-effort after the remote write commits. A failed audit insert must not flip the end-user result back to “failed”, because that invites unsafe retries.
+  - Sanitize SQL execution failures down to `SQLState` plus vendor `Code` before they reach MCP clients or `mcp_write_audit.error_message`; do not echo raw database exception text that may contain SQL/value literals.
+  - Keep the DDL policy conservative for `0.1.4`: explicitly allow only `CREATE TABLE/INDEX`, `ALTER TABLE ... ADD/DROP`, `DROP TABLE/VIEW/INDEX`, `TRUNCATE TABLE`, and `RENAME TABLE/VIEW/INDEX`, while rejecting query-backed `CREATE ... AS SELECT` shapes.
+  - Save global settings before mutating `AppContext.settings` so a failed persistence step cannot leave the desktop UI showing a write-toggle state that the server will not honor.
+  - Stabilize the SQL Server JavaFX smoke by giving the business-schema lookup a longer wait budget under full-suite load.
+- Validation:
+  - `D:\apache-maven-3.9.14\bin\mvn.cmd -q "-Dtest=cn.dbmcp.core.service.SqlChangeAnalyzerTest,cn.dbmcp.core.service.WriteServiceTest,cn.dbmcp.mcp.McpJsonRpcServerTest" test`
+  - `D:\apache-maven-3.9.14\bin\mvn.cmd -q test`
+  - `D:\apache-maven-3.9.14\bin\mvn.cmd -q -Pwindows-installer -DskipTests package`
+  - `Get-FileHash target\installer\dbmcp-0.1.4.msi -Algorithm SHA256`
+- Outcomes:
+  - New installer artifact: `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`
+  - SHA256: `1775BA77F6781889B4EFDC9C5B28A7E3453277B994779A57DD199BD4DC99F0A8`
+- Follow-up:
+  - Final release sign-off is now a human smoke pass on the installed `0.1.4` build, not a missing code/test/package step.
+
+### 2026-03-25 - installed-build upgrade verification on this workstation
+
+- Goal: verify the real local install state before release and upgrade the machine from the existing installed build to `0.1.4`.
+- Findings before upgrade:
+  - `D:\dbmcp\dbmcp.exe` was actually `0.1.2` on disk (`FileVersion/ProductVersion=0.1.2`), even though the workspace conversation had assumed a newer local install.
+  - Existing installed layout already lived under `D:\dbmcp`, with `dbmcp.exe` and `dbmcp-mcp.exe` present.
+- Actions:
+  - Installed `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi` in place via `msiexec /i ... /qn INSTALLDIR=D:\dbmcp`.
+  - Re-checked installed file versions for both `D:\dbmcp\dbmcp.exe` and `D:\dbmcp\dbmcp-mcp.exe`.
+  - Ran an installed-path MCP handshake directly against `D:\dbmcp\dbmcp-mcp.exe` and confirmed `serverInfo.version=0.1.4`.
+  - Started `D:\dbmcp\dbmcp.exe`, confirmed it stayed alive for a short smoke interval, then stopped it.
+  - Checked installed shortcuts under the current user profile.
+- Validation:
+  - `msiexec /i D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi /qn INSTALLDIR=D:\dbmcp /L*v D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4-install.log`
+  - PowerShell `VersionInfo` checks on `D:\dbmcp\dbmcp.exe` and `D:\dbmcp\dbmcp-mcp.exe`
+  - Direct stdio MCP handshake against installed `D:\dbmcp\dbmcp-mcp.exe`
+- Outcomes:
+  - Installed GUI launcher version: `0.1.4`
+  - Installed MCP launcher version: `0.1.4`
+  - Installed MCP handshake version: `0.1.4`
+  - Start menu shortcut present: `C:\Users\LeeTo\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\dbmcp\dbmcp.lnk`
+  - No `dbmcp-mcp` Start menu shortcut was created
+- Follow-up:
+  - If release sign-off still wants eyes-on GUI confirmation, do one manual click-through from the installed `D:\dbmcp\dbmcp.exe` build rather than the workspace launcher.

@@ -90,6 +90,37 @@ public abstract class AbstractJdbcAdapter implements DatabaseAdapter {
         return withConnection(scopedDraft(draft, catalogName), connection -> previewRows(connection, schemaName, tableName, limit));
     }
 
+    @Override
+    public boolean supportsWriteSql() {
+        return true;
+    }
+
+    @Override
+    public int executeWriteSql(ConnectionDraft draft, String sql) throws Exception {
+        return withConnection(draft, connection -> {
+            boolean originalAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                int updateCount = statement.executeUpdate(sql);
+                connection.commit();
+                return updateCount;
+            } catch (Exception ex) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    ex.addSuppressed(rollbackError);
+                }
+                throw ex;
+            } finally {
+                try {
+                    connection.setAutoCommit(originalAutoCommit);
+                } catch (SQLException ignored) {
+                    // Ignore close-time auto-commit reset failures.
+                }
+            }
+        });
+    }
+
     protected <T> T withConnection(ConnectionDraft draft, SqlWork<T> work) throws Exception {
         try (Connection connection = open(draft)) {
             return work.apply(connection);

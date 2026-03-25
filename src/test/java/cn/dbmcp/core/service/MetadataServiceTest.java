@@ -325,6 +325,21 @@ class MetadataServiceTest {
         public void saveAutoSensitiveMaskEnabled(long profileId, boolean enabled) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public boolean loadMcpWriteEnabled(long profileId) {
+            return false;
+        }
+
+        @Override
+        public void saveMcpWriteEnabled(long profileId, boolean enabled) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public long saveMcpWriteAudit(cn.dbmcp.core.model.McpWriteAudit audit) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private static final class StubAdapter implements DatabaseAdapter {

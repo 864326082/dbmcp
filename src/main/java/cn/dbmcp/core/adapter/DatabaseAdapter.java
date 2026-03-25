@@ -34,6 +34,14 @@ public interface DatabaseAdapter {
 
     List<Map<String, Object>> previewRows(ConnectionDraft draft, String schemaName, String tableName, int limit) throws Exception;
 
+    default boolean supportsWriteSql() {
+        return false;
+    }
+
+    default int executeWriteSql(ConnectionDraft draft, String sql) throws Exception {
+        throw new UnsupportedOperationException("当前数据库类型暂不支持 SQL 写入。");
+    }
+
     default List<Map<String, Object>> previewRows(ConnectionDraft draft,
                                                   String catalogName,
                                                   String schemaName,

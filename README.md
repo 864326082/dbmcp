@@ -108,6 +108,48 @@
 - Claude Code：`.mcp.json` 兼容形态，并显式带 `type: "stdio"`
 - Codex：`config.toml` 片段
 
+## MCP 写入与 DDL
+
+当前 MCP server 已支持受控的变更 SQL 能力，但默认关闭：
+
+- 写入权限需要同时满足：
+  - 桌面端全局开关 `允许 MCP 写入（全局）`
+  - 当前连接开关 `允许当前连接被 MCP 写入`
+- 一期仅开放关系型数据库写入：
+  - SQL Server
+  - Oracle
+  - MySQL
+  - 达梦
+  - PostgreSQL
+  - KingbaseES
+- MongoDB / Redis 当前仍保持只读 MCP
+
+当前新增 MCP 工具：
+
+- `validate_change_sql`
+- `execute_change_sql`
+
+推荐工作流：
+
+1. 先调用 `validate_change_sql`
+2. 用返回的风险说明向用户解释影响
+3. 如果是 DDL，必须先得到用户明确确认
+4. 再调用 `execute_change_sql`
+
+注意：
+
+- DDL 必须传入 `confirmed=true` 才能执行
+- 当前只放开保守白名单内的 DDL：
+  - `CREATE TABLE / CREATE INDEX`
+  - `ALTER TABLE ... ADD`
+  - `ALTER TABLE ... DROP`
+  - `DROP TABLE / DROP VIEW / DROP INDEX`
+  - `TRUNCATE TABLE`
+  - `RENAME TABLE / RENAME VIEW / RENAME INDEX`
+- `CREATE VIEW ... AS SELECT`、`CREATE TABLE ... AS SELECT` 这类带查询体的 DDL 会被拒绝，避免通过新对象绕过现有脱敏规则
+- 导出的 MCP 配置不会绕过桌面端写入开关
+- 本地会记录写入审计，但只保存规范化 SQL 的摘要 hash，不保存原始 SQL 文本
+
 ## 2026-03-21 手工复测样本
 
 当前保留的 release-style 样本对象如下：
@@ -253,7 +295,7 @@ D:\apache-maven-3.9.14\bin\mvn.cmd -q -Pwindows-installer -DskipTests package
 ```
 
 Expected release output:
-- `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`
+- `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`
 
 Notes:
 - the installer embeds Java 21 and does not rely on an employee-managed JRE
@@ -261,7 +303,7 @@ Notes:
 - installed desktop builds should start from the Start menu entry for `dbmcp`
 - installed MCP exports should prefer the packaged `dbmcp-mcp.exe`
 - `target\dbmcp.cmd` and `target\dbmcp-mcp.cmd` remain development-time launchers
-- the current release artifact on this machine is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`
+- the current release artifact on this machine is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`
 - the current verified install target is `D:\dbmcp`
 
 Automatic masking additions in the current build:

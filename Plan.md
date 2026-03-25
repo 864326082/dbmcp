@@ -1,11 +1,11 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Plan.md
 
-Last updated: 2026-03-23
+Last updated: 2026-03-25
 
 ## Current Status
 
-Active objective: keep `0.1.3` release-ready while tightening masking edge cases from real-machine feedback, with automated regressions green and only manual cross-machine smoke left.
+Active objective: ship `0.1.4` with the hardened phase-2 MCP write path, green automated regressions, and a freshly built Windows installer ready for final manual release smoke.
 
 ## How To Use This File
 
@@ -16,9 +16,9 @@ Active objective: keep `0.1.3` release-ready while tightening masking edge cases
 
 ## Objective
 
-- Goal: keep `0.1.3` release-ready after incorporating recent real-machine feedback on SQL Server browsing, Oracle / 达梦 preview values, and email masking edge cases.
-- Why it matters: the desktop tool is judged by whether business data looks trustworthy at a glance; if browsing front-loads system objects or masking leaves obvious gaps, users lose confidence even when export and rule persistence still work.
-- Acceptance criteria: SQL Server can browse as `连接 -> 数据库 -> Schema -> 对象`, preview values stay materialized for Oracle / 达梦 LOBs, `EMAIL_BASIC` masks single emails and embedded email fragments consistently, automated regressions pass, and the remaining manual release smoke is explicit.
+- Goal: close the multi-agent release-review findings on the new MCP write feature, then ship `0.1.4` with a rebuilt MSI and explicit final manual-smoke follow-up.
+- Why it matters: phase-2 MCP write is powerful enough that misleading success/failure semantics, raw-SQL leakage, or overly broad DDL allowance would create real release risk even if the rest of the desktop workflow stays healthy.
+- Acceptance criteria: successful writes stay successful even if local audit persistence fails, write/audit/MCP error paths no longer leak raw SQL text, conservative DDL rules block query-backed or out-of-scope DDL, automated regressions are green, and a `0.1.4` MSI plus SHA256 are recorded for final manual sign-off.
 
 ## Milestones
 
@@ -41,6 +41,7 @@ Active objective: keep `0.1.3` release-ready while tightening masking edge cases
 - [x] Re-check PostgreSQL and Redis live validation after freeing VM memory and starting only the needed containers
 - [x] Split desktop GUI launcher from MCP launcher so desktop startup no longer keeps an attached console window
 - [x] Add a `jpackage`-based Windows installer pipeline with installed-path MCP export preference
+- [x] Harden phase-2 MCP write based on multi-agent release review and rebuild as `0.1.4`
 - [ ] Re-run manual desktop smoke across the new engines
 - [x] Build the first `.msi` on a Windows release machine
 - [x] Install the generated `.msi` and smoke the installed build
@@ -81,24 +82,29 @@ Active objective: keep `0.1.3` release-ready while tightening masking edge cases
 - Updated 2026-03-23: the `0.1.3` MSI packaging config now uses `--win-shortcut` together with `--win-shortcut-prompt`, and the auxiliary `dbmcp-mcp` launcher explicitly disables `win-shortcut` / `win-menu` so only the main app can appear on the desktop or Start menu.
 - Updated 2026-03-23: the rebuilt `0.1.3` MSI now contains one `DesktopFolder` shortcut for `dbmcp` plus one Start menu shortcut for `dbmcp`; MSI table inspection confirmed `dbmcp-mcp` no longer emits user-facing shortcuts.
 - `mvn clean` is currently blocked by a lock on `target\tools\plink.exe`, so avoid relying on `clean` until that handle is released.
+- Updated 2026-03-24: the key phase-2 design constraint was that desktop UI and MCP runtime are separate processes, so write permission must be re-checked from persisted settings on the server side rather than trusting only startup-cached state. That design is now implemented and live-smoked.
+- Updated 2026-03-25: release-review fixes for phase-2 MCP write are now in place. `WriteService` no longer converts successful remote writes into failures when local audit persistence breaks, SQL execution failures are sanitized down to `SQLState` / vendor `Code` before audit/MCP exposure, `SqlChangeAnalyzer` is fail-closed for out-of-whitelist or query-backed DDL, and `AppContext.updateSettings` now saves before mutating in-memory UI state.
+- Updated 2026-03-25: the workspace version is now `0.1.4`, full `mvn -q test` is green again, and the current Windows installer artifact is `target\installer\dbmcp-0.1.4.msi` with SHA256 `1775BA77F6781889B4EFDC9C5B28A7E3453277B994779A57DD199BD4DC99F0A8`.
+- Updated 2026-03-25: this workstation's installed build at `D:\dbmcp` turned out to be `0.1.2`, not `0.1.3`. It has now been upgraded in place to `0.1.4`, and both `dbmcp.exe` and `dbmcp-mcp.exe` report `0.1.4`.
 
 ## Next Session Start
 
 - Re-read `Prompt.md`, `Plan.md`, and `Implement.md`.
-- If the next step is installer verification, install `target\installer\dbmcp-0.1.3.msi` and re-check Start menu launch, desktop-shortcut creation when selected in the installer UI, no black console window, and installed-path MCP export.
+- If the next step is installer verification, install `target\installer\dbmcp-0.1.4.msi` and re-check Start menu launch, desktop-shortcut creation when selected in the installer UI, no black console window, and installed-path MCP export.
 - Re-check the 2026-03-22 release notes before changing release-critical UI or export behavior.
 - Use `ReleaseChecklist.md` as the single manual-release checklist instead of rebuilding the smoke path ad hoc.
 - On a real SQL Server machine, verify both browse modes:
   - blank database name -> `连接 -> 数据库 -> Schema -> 对象`
   - fixed database name -> only one database node is shown
 - During SQL Server manual smoke, confirm the default tree hides system objects and the left-pane “显示系统对象” toggle reveals them when needed.
-- Do a manual `javafx:run` smoke for the 0.1.3 change set: verify `BIZ_*`.`name` and `SYS_USER`.`name` auto-mask by default, `users.full_name` stays default-visible, and invalid scope-rule saves keep the sensitive-keyword dialog open.
+- Do a manual `javafx:run` or installed-build smoke for the `0.1.4` change set: verify `BIZ_*`.`name` and `SYS_USER`.`name` auto-mask by default, `users.full_name` stays default-visible, invalid scope-rule saves keep the sensitive-keyword dialog open, and the MCP write authorization area/workflow copy looks correct by eye.
 - During Oracle / 达梦 manual smoke, open a table containing `CLOB` fields and confirm both the sample-result column and the preview grid show real text instead of JDBC object ids.
 - During manual masking smoke, verify email previews such as `8573217@example.com`, `alice@example.com`, and free-text values containing multiple mailboxes now render as partial masks like `85****7@e******.com` instead of the older `@***.com` shape.
 - If the shell still blocks `mvn clean`, identify and release the `target\tools\plink.exe` file lock before trying to rebuild from a clean tree.
-- If the next step is final release verification, use the installed build at `D:\dbmcp`, verify Start menu launch, no black console window, installed-path MCP export, and the current `0.1.3` MSI hash recorded in `Implement.md`.
+- If the next step is final release verification, use the installed build at `D:\dbmcp`, verify Start menu launch, no black console window, installed-path MCP export, and the current `0.1.4` MSI hash recorded in `Implement.md`.
 - If the VM was rebooted, start the needed services/containers and re-run `SeedSupportedDbSamplesMain`.
 - Decide which engine set should stay up on the VM for manual release smoke, because the host cannot comfortably keep every container running at once.
+- If phase-2 MCP write work starts before the remaining manual release smoke, begin from `AppSettings` / `ProfileRepository` / `McpJsonRpcServer` / `NavicatWorkspaceWindow`, and decide whether the first shipped scope is `global + per-profile write gate` with `relational-first` support.
 - Do a manual `javafx:run` smoke pass across the currently needed engines; switch container sets on the VM when moving between `MySQL / SQL Server-compatible / Oracle` and `PostgreSQL / Redis`.
 - During manual smoke, verify:
   - connection creation and database-type-driven form defaults
@@ -109,3 +115,35 @@ Active objective: keep `0.1.3` release-ready while tightening masking edge cases
   - manual rule save and preview refresh
   - MCP export preview
   - installed builds export MCP configs against `dbmcp-mcp.exe` instead of a workspace `target` launcher
+  - MCP 写入授权区的全局/连接开关回显
+  - `validate_change_sql -> 用户确认 -> execute_change_sql` 的 DDL 工作流说明
+
+## 2026-03-25 Update
+
+- [x] Implement phase-2 relational MCP write support with persisted global + per-profile desktop gates
+- [x] Add `validate_change_sql` / `execute_change_sql` MCP tools with DDL `confirmed=true` enforcement
+- [x] Add local write audit persistence without storing raw SQL text
+- [x] Add desktop-side MCP write authorization controls and updated export/help copy
+- [x] Add repository, analyzer, write-service, MCP, and JavaFX smoke coverage for the new workflow
+- [x] Run a real MCP write smoke against PostgreSQL, including DML/DDL and audit verification
+- [x] Verify a long-lived MCP server process re-reads persisted write toggles between requests
+- [x] Run an opt-in live JavaFX PostgreSQL click-flow covering MCP write toggles and export guidance
+- [ ] Click through the desktop write toggles manually against a real relational database
+
+### New Risks / Follow-up
+
+- MCP write is intentionally relational-only in this cut; MongoDB / Redis remain read-only even if the desktop write toggles are enabled globally.
+- The server now re-reads persisted write settings on each write-tool call, and that behavior has been live-smoked against one long-lived PostgreSQL-backed MCP process. The opt-in JavaFX live flow now also clicks the desktop write toggles against PostgreSQL and checks the `validate_change_sql` / `confirmed=true` guidance in both the main pane and export dialog.
+- The remaining GUI gap is now human eyes-on release smoke via `javafx:run` or the installed build, not missing automated coverage.
+- `SqlChangeAnalyzer` is deliberately fail-closed for unsupported or hard-to-classify DDL. If future users need `ALTER ... MODIFY` or richer dialect coverage, extend the analyzer before broadening the UX promise.
+
+## 2026-03-25 Release-Hardening Update
+
+- [x] Fix the release-review blocker where a successful remote write could be reported as failed if local audit persistence threw after commit
+- [x] Sanitize MCP/audit-visible SQL execution failures so raw SQL text is not echoed back or stored
+- [x] Tighten the DDL gate to a conservative whitelist and reject query-backed `CREATE ... AS SELECT` patterns
+- [x] Ensure desktop settings save-before-mutate so failed write-toggle persistence does not leave stale in-memory state
+- [x] Add regression coverage for sanitized failures, audit-save-after-commit behavior, and conservative DDL rejection
+- [x] Bump the workspace to `0.1.4` and rebuild the Windows installer
+- [x] Upgrade the local installed build in `D:\dbmcp` to `0.1.4` and verify the installed MCP handshake/version
+- [ ] Run the final human release smoke on the installed `0.1.4` build

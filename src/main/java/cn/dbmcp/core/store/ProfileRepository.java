@@ -5,6 +5,7 @@ import cn.dbmcp.config.SensitiveColumnSettings;
 import cn.dbmcp.core.model.ConnectionDraft;
 import cn.dbmcp.core.model.ConnectionProfile;
 import cn.dbmcp.core.model.MaskRule;
+import cn.dbmcp.core.model.McpWriteAudit;
 
 import java.util.List;
 import java.util.Optional;
@@ -39,4 +40,10 @@ public interface ProfileRepository {
     boolean loadAutoSensitiveMaskEnabled(long profileId) throws Exception;
 
     void saveAutoSensitiveMaskEnabled(long profileId, boolean enabled) throws Exception;
+
+    boolean loadMcpWriteEnabled(long profileId) throws Exception;
+
+    void saveMcpWriteEnabled(long profileId, boolean enabled) throws Exception;
+
+    long saveMcpWriteAudit(McpWriteAudit audit) throws Exception;
 }

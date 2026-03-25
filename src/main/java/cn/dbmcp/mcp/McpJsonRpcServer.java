@@ -2,6 +2,7 @@ package cn.dbmcp.mcp;
 
 import cn.dbmcp.app.AppContext;
 import cn.dbmcp.app.BuildInfo;
+import cn.dbmcp.config.AppSettings;
 import cn.dbmcp.core.model.ColumnMetadata;
 import cn.dbmcp.core.model.ConnectionDraft;
 import cn.dbmcp.core.model.ConnectionProfile;
@@ -9,7 +10,9 @@ import cn.dbmcp.core.model.ExportedMcpConfig;
 import cn.dbmcp.core.model.IdeTarget;
 import cn.dbmcp.core.model.PreviewData;
 import cn.dbmcp.core.model.SchemaMetadata;
+import cn.dbmcp.core.model.SqlChangeAnalysis;
 import cn.dbmcp.core.model.TableMetadata;
+import cn.dbmcp.core.model.WriteExecutionResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,6 +28,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.util.AbstractMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -220,6 +224,19 @@ public final class McpJsonRpcServer {
                         property("tableName", "string", "Object name"),
                         property("limit", "integer", "Preview row limit")),
                         "tableName")));
+        tools.add(tool("validate_change_sql",
+                "Analyze one DML or DDL SQL statement before execution. Call this first, explain the risk to the user, then execute only after confirmation. profileId can be omitted when DBMCP_PROFILE_ID is configured.",
+                schema(properties(
+                        property("profileId", "integer", "Connection profile id"),
+                        property("sql", "string", "One single change SQL statement")),
+                        "sql")));
+        tools.add(tool("execute_change_sql",
+                "Execute one validated DML or DDL SQL statement. Always call validate_change_sql first. For DDL you must obtain user confirmation and pass confirmed=true. profileId can be omitted when DBMCP_PROFILE_ID is configured.",
+                schema(properties(
+                        property("profileId", "integer", "Connection profile id"),
+                        property("sql", "string", "One single change SQL statement"),
+                        property("confirmed", "boolean", "Set true only after the user has explicitly confirmed the DDL change")),
+                        "sql")));
         tools.add(tool("export_mcp_config",
                 "Build a copyable MCP configuration snippet. profileId can be omitted when DBMCP_PROFILE_ID is configured.",
                 schema(properties(
@@ -284,6 +301,8 @@ public final class McpJsonRpcServer {
             case "load_tables" -> textItem.put("text", toPrettyJson(loadTables(arguments)));
             case "load_columns" -> textItem.put("text", toPrettyJson(loadColumns(arguments)));
             case "preview_data" -> textItem.put("text", toPrettyJson(previewData(arguments)));
+            case "validate_change_sql" -> textItem.put("text", toPrettyJson(validateChangeSql(arguments)));
+            case "execute_change_sql" -> textItem.put("text", toPrettyJson(executeChangeSql(arguments)));
             case "export_mcp_config" -> textItem.put("text", toPrettyJson(exportConfig(arguments)));
             default -> throw new IllegalArgumentException("Unknown tool: " + name);
         }
@@ -414,6 +433,70 @@ public final class McpJsonRpcServer {
         return result;
     }
 
+    private JsonNode validateChangeSql(JsonNode arguments) throws Exception {
+        ConnectionDraft draft = loadDraft(arguments);
+        String sql = requiredText(arguments, "sql");
+        SqlChangeAnalysis analysis = context.writeService().analyze(sql);
+        WritePermissionState permissions = loadWritePermissionState(draft.id());
+        boolean supported = draft.dbType().isRelational() && analysis.supported();
+        boolean allowed = supported && permissions.globalWriteEnabled() && permissions.profileWriteEnabled();
+
+        ObjectNode result = objectMapper.createObjectNode();
+        result.put("profileId", draft.id() == null ? -1L : draft.id());
+        result.put("dbType", draft.dbType().name());
+        result.put("supported", supported);
+        result.put("statementClass", analysis.statementClass() == null ? "" : analysis.statementClass().name());
+        result.put("statementType", nullToEmpty(analysis.statementType()));
+        result.put("destructive", analysis.destructive());
+        result.put("requiresConfirmation", analysis.requiresConfirmation());
+        result.put("riskLevel", analysis.riskLevel().name());
+        result.put("globalWriteEnabled", permissions.globalWriteEnabled());
+        result.put("profileWriteEnabled", permissions.profileWriteEnabled());
+        result.put("allowed", allowed);
+        result.put("message", buildValidationMessage(draft, analysis, permissions, supported, allowed));
+        return result;
+    }
+
+    private JsonNode executeChangeSql(JsonNode arguments) throws Exception {
+        ConnectionDraft draft = loadDraft(arguments);
+        String sql = requiredText(arguments, "sql");
+        boolean confirmed = optionalBoolean(arguments, "confirmed");
+        SqlChangeAnalysis analysis = context.writeService().analyze(sql);
+        WritePermissionState permissions = loadWritePermissionState(draft.id());
+
+        if (!draft.dbType().isRelational()) {
+            throw new IllegalArgumentException("当前连接类型暂不支持 MCP 写入。");
+        }
+        if (!analysis.supported()) {
+            throw new IllegalArgumentException(analysis.message());
+        }
+        if (!permissions.globalWriteEnabled() && !permissions.profileWriteEnabled()) {
+            throw new IllegalArgumentException("桌面端全局写入和当前连接写入都未开启，无法执行变更 SQL。");
+        }
+        if (!permissions.globalWriteEnabled()) {
+            throw new IllegalArgumentException("桌面端全局 MCP 写入开关未开启，无法执行变更 SQL。");
+        }
+        if (!permissions.profileWriteEnabled()) {
+            throw new IllegalArgumentException("当前连接的 MCP 写入开关未开启，无法执行变更 SQL。");
+        }
+        if (analysis.isDdl() && !confirmed) {
+            throw new IllegalArgumentException("DDL 执行前必须先调用 validate_change_sql，向用户说明影响并在确认后传入 confirmed=true。");
+        }
+
+        WriteExecutionResult execution = context.writeService().execute(draft, analysis, confirmed);
+        ObjectNode result = objectMapper.createObjectNode();
+        result.put("profileId", draft.id() == null ? -1L : draft.id());
+        result.put("dbType", draft.dbType().name());
+        result.put("statementClass", analysis.statementClass().name());
+        result.put("statementType", analysis.statementType());
+        result.put("destructive", analysis.destructive());
+        result.put("committed", execution.committed());
+        result.put("updateCount", execution.updateCount());
+        result.put("auditId", execution.auditId());
+        result.put("message", execution.message());
+        return result;
+    }
+
     private ConnectionDraft loadDraft(JsonNode arguments) throws Exception {
         Long profileId = optionalLong(arguments, "profileId");
         if (profileId == null) {
@@ -476,6 +559,18 @@ public final class McpJsonRpcServer {
             return 0;
         }
         return Integer.parseInt(text.trim());
+    }
+
+    private boolean optionalBoolean(JsonNode node, String fieldName) {
+        JsonNode field = node.get(fieldName);
+        if (field == null || field.isNull()) {
+            return false;
+        }
+        if (field.isBoolean()) {
+            return field.booleanValue();
+        }
+        String text = field.asText("");
+        return !text.isBlank() && Boolean.parseBoolean(text.trim());
     }
 
     private String requiredText(JsonNode node, String fieldName) {
@@ -551,12 +646,84 @@ public final class McpJsonRpcServer {
         return value == null ? "" : value;
     }
 
+    private String buildValidationMessage(ConnectionDraft draft,
+                                          SqlChangeAnalysis analysis,
+                                          WritePermissionState permissions,
+                                          boolean supported,
+                                          boolean allowed) {
+        if (!draft.dbType().isRelational()) {
+            return "当前连接类型为 " + draft.dbType().displayName() + "，MCP 写入一期仍仅支持关系型数据库。";
+        }
+        if (!analysis.supported()) {
+            return analysis.message();
+        }
+        if (!permissions.globalWriteEnabled() && !permissions.profileWriteEnabled()) {
+            return analysis.message() + " 但桌面端全局写入和当前连接写入都未开启。";
+        }
+        if (!permissions.globalWriteEnabled()) {
+            return analysis.message() + " 但桌面端全局 MCP 写入开关尚未开启。";
+        }
+        if (!permissions.profileWriteEnabled()) {
+            return analysis.message() + " 但当前连接的 MCP 写入开关尚未开启。";
+        }
+        if (!supported || !allowed) {
+            return analysis.message();
+        }
+        if (analysis.requiresConfirmation()) {
+            return analysis.message() + " 当前权限已就绪，执行时仍需传入 confirmed=true。";
+        }
+        return analysis.message() + " 当前权限已就绪。";
+    }
+
+    private WritePermissionState loadWritePermissionState(Long profileId) throws Exception {
+        AppSettings currentSettings = context.repository().loadAppSettings(context.paths().defaultMavenCommand());
+        boolean profileWriteEnabled = profileId != null && context.repository().loadMcpWriteEnabled(profileId);
+        return new WritePermissionState(currentSettings.mcpWriteEnabled(), profileWriteEnabled);
+    }
+
     private String safeMessage(Exception ex) {
+        SQLException sqlException = findSqlException(ex);
+        if (sqlException != null) {
+            return buildSqlExceptionMessage(sqlException);
+        }
         String message = ex.getMessage();
         if (message == null || message.isBlank()) {
             return ex.getClass().getSimpleName();
         }
         return message;
+    }
+
+    private SQLException findSqlException(Throwable error) {
+        Throwable cursor = error;
+        while (cursor != null) {
+            if (cursor instanceof SQLException sqlException) {
+                return sqlException;
+            }
+            cursor = cursor.getCause();
+        }
+        return null;
+    }
+
+    private String buildSqlExceptionMessage(SQLException sqlException) {
+        StringBuilder builder = new StringBuilder("数据库执行失败");
+        String sqlState = blankToNull(sqlException.getSQLState());
+        if (sqlState != null) {
+            builder.append("（SQLState=").append(sqlState).append("）");
+        }
+        int errorCode = sqlException.getErrorCode();
+        if (errorCode != 0) {
+            builder.append("（Code=").append(errorCode).append("）");
+        }
+        builder.append("。");
+        return builder.toString();
+    }
+
+    private String blankToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private Long resolveDefaultProfileId() {
@@ -590,6 +757,9 @@ public final class McpJsonRpcServer {
     private enum StdioOutputMode {
         CONTENT_LENGTH,
         JSON_LINE
+    }
+
+    private record WritePermissionState(boolean globalWriteEnabled, boolean profileWriteEnabled) {
     }
 
 }

@@ -1,6 +1,6 @@
 ﻿# Release Checklist
 
-最后更新：2026-03-23
+最后更新：2026-03-25
 
 这份清单用于 `dbmcp` 发版前的最短人工验收。
 
@@ -25,6 +25,14 @@ D:\apache-maven-3.9.14\bin\mvn.cmd -q -DskipTests compile
 D:\apache-maven-3.9.14\bin\mvn.cmd -q test
 ```
 
+可选：真实数据库 JavaFX 点击流回归：
+
+```powershell
+D:\apache-maven-3.9.14\bin\mvn.cmd -q "-Dtest=cn.dbmcp.ui.MainWindowLiveDbClickFlowTest" "-Ddbmcp.liveUiTest=true" test
+```
+
+补充 `dbmcp.liveUi*` 参数时，优先参考 `vm上面安装的数据库.md`。
+
 打安装包：
 
 ```powershell
@@ -32,7 +40,7 @@ D:\apache-maven-3.9.14\bin\mvn.cmd -q -Pwindows-installer -DskipTests package
 ```
 
 安装包产物：
-- `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`
+- `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`
 
 ## 2. 安装版验收
 
@@ -105,15 +113,23 @@ D:\apache-maven-3.9.14\bin\mvn.cmd -q -Pwindows-installer -DskipTests package
 - Codex 导出是 TOML，不是 JSON
 - 安装版导出命令指向安装目录内的 `dbmcp-mcp.exe`
 - 不依赖 Maven 路径
+- 桌面端默认关闭 MCP 写入；只有同时开启“允许 MCP 写入（全局）”和“允许当前连接被 MCP 写入”后，变更 SQL 才允许执行
+- 先调用 `validate_change_sql`，确认会返回风险说明、权限状态、`requiresConfirmation`
+- DDL 在未传 `confirmed=true` 时会被 `execute_change_sql` 拒绝
+- `CREATE VIEW ... AS SELECT`、`CREATE TABLE ... AS SELECT` 这类带查询体的 DDL 会被拒绝
+- 保守白名单外的 DDL（例如 `CREATE FUNCTION`、`DROP SCHEMA`）会被 `validate_change_sql` 拒绝
+- 至少用一个临时表走通一次 `CREATE -> INSERT -> UPDATE/DELETE -> DROP`
+- `mcp_write_audit` 中只记录 SQL hash 和元数据，不保存原始 SQL 文本
+- 可选：运行 opt-in 的 `MainWindowLiveDbClickFlowTest`，它已经覆盖 PostgreSQL 连接信息区里的两个 MCP 写入开关、`validate_change_sql` / `confirmed=true` 提示、导出弹窗提示文案，以及对象预览和手工规则刷新
 
 ## 6. 当前发版结果
 
 当前已重新构建的安装包：
-- `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`
-- SHA256: `4A153F0A602AF3BEDF74DE2172969254D8E9AAD77CEBEA900900F9D00468DEA4`
+- `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`
+- SHA256: `1775BA77F6781889B4EFDC9C5B28A7E3453277B994779A57DD199BD4DC99F0A8`
 
 当前应优先验收的版本：
-- `0.1.3`
+- `0.1.4`
 
 当前安装验证目录：
 - `D:\dbmcp`

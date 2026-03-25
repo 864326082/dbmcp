@@ -666,11 +666,12 @@ final class NavicatWorkspaceWindow {
 
     private void showMcpHelp() {
         showInfo("MCP 使用说明", """
-                1. 先在左侧选择一个连接。
-                2. 在右侧 “MCP 导出” 区域选择目标 IDE，生成 JSON 并复制。
-                3. IDE 会按导出的 stdio 配置拉起本地 dbmcp MCP server。
+                1. 先在左侧选择一个连接，在右侧 “MCP 写入授权” 中决定是否开启全局与当前连接写入。
+                2. 在右侧 “MCP 导出” 区域选择目标 IDE，生成并复制导出配置。
+                3. IDE 会按导出的 stdio 配置拉起本地 dbmcp MCP server；导出配置本身不会授予写权限。
+                4. 涉及变更 SQL 时，先调用 validate_change_sql，向用户解释风险；DDL 只有在用户明确确认后，才能以 confirmed=true 调用 execute_change_sql。
 
-                这个产品不做常驻后台 daemon 管理，MCP server 由 IDE 按需启动。""");
+                这个产品不做常驻后台 daemon 管理，MCP server 由 IDE 按需启动，写入权限默认关闭。""");
     }
 
     private void renderObjectCards() {
@@ -742,23 +743,28 @@ final class NavicatWorkspaceWindow {
         Button deleteButton = new Button("删除连接");
         deleteButton.setOnAction(event -> deleteConnection(profile));
 
+        boolean autoSensitiveMaskEnabled = false;
+        boolean profileMcpWriteEnabled = false;
+        try {
+            autoSensitiveMaskEnabled = context.repository().loadAutoSensitiveMaskEnabled(profile.id());
+            profileMcpWriteEnabled = context.repository().loadMcpWriteEnabled(profile.id());
+        } catch (Exception ex) {
+            showError("读取连接设置失败", ex);
+        }
+
         VBox summarySection = new VBox(8,
                 title,
                 subtitle,
                 new HBox(8, editButton, testButton, deleteButton),
                 keyValueRow("Schema", blank(profile.schemaName())),
-                keyValueRow("数据库/服务名", blank(profile.databaseName())),
+                keyValueRow("数据库 / 服务名", blank(profile.databaseName())),
                 keyValueRow("用户名", blank(profile.username())),
                 keyValueRow("附加参数", blank(profile.extraOptions()))
         );
 
         CheckBox autoMaskBox = new CheckBox("自动识别敏感列并脱敏");
         autoMaskBox.setId("auto-sensitive-mask-checkbox");
-        try {
-            autoMaskBox.setSelected(context.repository().loadAutoSensitiveMaskEnabled(profile.id()));
-        } catch (Exception ex) {
-            showError("读取自动敏感列开关失败", ex);
-        }
+        autoMaskBox.setSelected(autoSensitiveMaskEnabled);
         autoMaskBox.setOnAction(event -> updateAutoSensitiveMask(profile, autoMaskBox.isSelected()));
 
         Button editKeywordsButton = new Button("编辑敏感列关键词");
@@ -774,6 +780,32 @@ final class NavicatWorkspaceWindow {
         );
 
         autoMaskSection.getChildren().set(autoMaskSection.getChildren().size() - 1, autoMaskHint);
+
+        boolean globalMcpWriteEnabled = context.settings().mcpWriteEnabled();
+        boolean relationalProfile = profile.dbType().isRelational();
+
+        CheckBox globalMcpWriteBox = new CheckBox("允许 MCP 写入（全局）");
+        globalMcpWriteBox.setId("global-mcp-write-checkbox");
+        globalMcpWriteBox.setSelected(globalMcpWriteEnabled);
+        globalMcpWriteBox.setOnAction(event -> updateGlobalMcpWriteEnabled(globalMcpWriteBox.isSelected()));
+
+        CheckBox profileMcpWriteBox = new CheckBox("允许当前连接被 MCP 写入");
+        profileMcpWriteBox.setId("profile-mcp-write-checkbox");
+        profileMcpWriteBox.setSelected(profileMcpWriteEnabled);
+        profileMcpWriteBox.setDisable(!relationalProfile);
+        profileMcpWriteBox.setOnAction(event -> updateProfileMcpWriteEnabled(profile, profileMcpWriteBox.isSelected()));
+
+        VBox mcpWriteSection = new VBox(8,
+                sectionTitle("MCP 写入授权"),
+                globalMcpWriteBox,
+                profileMcpWriteBox,
+                wrapLabel(buildMcpWriteStatusText(profile.dbType(), globalMcpWriteEnabled, profileMcpWriteEnabled)),
+                wrapLabel("默认关闭。导出的 MCP 配置本身不授予写权限。DDL 必须先调用 validate_change_sql，向用户说明后，再以 confirmed=true 调用 execute_change_sql。")
+        );
+        mcpWriteSection.getStyleClass().add("info-compact-section");
+        if (!relationalProfile) {
+            mcpWriteSection.getChildren().add(wrapLabel("当前连接是 " + profile.dbType().displayName() + "，一期 MCP 写入仍保持只读。"));
+        }
 
         ComboBox<IdeTarget> exportTargetBox = new ComboBox<>();
         exportTargetBox.setId("export-target-box");
@@ -809,7 +841,7 @@ final class NavicatWorkspaceWindow {
                 keyValueRow("导出目标", exportTargetBox),
                 keyValueRow("建议文件名", exportFileLabel),
                 new HBox(8, generateButton, copyButton),
-                wrapLabel("右侧只保留摘要。点击“生成导出预览”会在单独窗口中显示完整 JSON；复制会直接按当前目标生成最新配置。")
+                wrapLabel("右侧只保留摘要。点击“生成导出预览”会在单独窗口中显示完整 JSON；复制会直接按当前目标生成最新配置。导出配置只负责拉起 MCP，不会绕过桌面端写入开关。")
         );
         exportSection.getStyleClass().add("info-compact-section");
 
@@ -823,7 +855,17 @@ final class NavicatWorkspaceWindow {
             summarySection.getChildren().add(wrapLabel(connectionModeHint));
         }
 
-        infoContent.getChildren().addAll(summarySection, new Separator(), autoMaskSection, new Separator(), exportSection, new Separator(), launchSection);
+        infoContent.getChildren().addAll(
+                summarySection,
+                new Separator(),
+                autoMaskSection,
+                new Separator(),
+                mcpWriteSection,
+                new Separator(),
+                exportSection,
+                new Separator(),
+                launchSection
+        );
     }
 
     private void renderCatalogInfo(ConnectionProfile profile, String catalogName) {
@@ -1326,6 +1368,52 @@ final class NavicatWorkspaceWindow {
         });
     }
 
+    private void updateGlobalMcpWriteEnabled(boolean enabled) {
+        runAsync("正在更新 MCP 全局写入开关...", () -> {
+            context.updateSettings(context.settings().withMcpWriteEnabled(enabled));
+            return enabled;
+        }, ignored -> {
+            if (selectedProfile != null) {
+                renderConnectionInfo(selectedProfile);
+            }
+            statusLabel.setText(enabled ? "已开启 MCP 全局写入。" : "已关闭 MCP 全局写入。");
+        }, error -> {
+            if (selectedProfile != null) {
+                renderConnectionInfo(selectedProfile);
+            }
+            showError("更新 MCP 全局写入开关失败", error);
+        });
+    }
+
+    private void updateProfileMcpWriteEnabled(ConnectionProfile profile, boolean enabled) {
+        runAsync("正在更新当前连接的 MCP 写入开关...", () -> {
+            context.repository().saveMcpWriteEnabled(profile.id(), enabled);
+            return enabled;
+        }, ignored -> {
+            renderConnectionInfo(profile);
+            statusLabel.setText(enabled ? "已允许当前连接被 MCP 写入。" : "已关闭当前连接的 MCP 写入授权。");
+        }, error -> {
+            renderConnectionInfo(profile);
+            showError("更新当前连接的 MCP 写入授权失败", error);
+        });
+    }
+
+    private String buildMcpWriteStatusText(DbType dbType, boolean globalEnabled, boolean profileEnabled) {
+        if (!dbType.isRelational()) {
+            return "当前连接类型为 " + dbType.displayName() + "，一期 MCP 写入仍仅支持关系型数据库。";
+        }
+        if (!globalEnabled && !profileEnabled) {
+            return "当前未生效：全局写入和当前连接写入都处于关闭状态。";
+        }
+        if (!globalEnabled) {
+            return "当前未生效：桌面端全局写入开关仍为关闭状态。";
+        }
+        if (!profileEnabled) {
+            return "当前未生效：当前连接的 MCP 写入开关仍为关闭状态。";
+        }
+        return "当前生效：MCP 可执行变更 SQL；DDL 仍需先校验、向用户说明，再以 confirmed=true 执行。";
+    }
+
     private void renderExportPreview(ConnectionProfile profile,
                                      ComboBox<IdeTarget> exportTargetBox,
                                      Label exportFileLabel,
@@ -1398,7 +1486,7 @@ final class NavicatWorkspaceWindow {
                     new HBox(8, copyButton),
                     wrapLabel(exported.usageHint()),
                     exportPreviewArea,
-                    wrapLabel("MCP server 通过 stdio 方式运行，由 IDE 按需拉起。已安装版本优先引用安装目录下的 dbmcp-mcp.exe；开发态会回退到本地 target 运行时资产。DBMCP_PROFILE_ID 会在导出配置中预置，也可在环境变量中覆盖。"));
+                    wrapLabel("MCP server 通过 stdio 方式运行，由 IDE 按需拉起。已安装版本优先引用安装目录下的 dbmcp-mcp.exe；开发态会回退到本地 target 运行时资产。DBMCP_PROFILE_ID 会在导出配置中预置，也可在环境变量中覆盖。导出配置不会绕过桌面端写入开关；涉及 DDL 时，请先 validate_change_sql，再在用户确认后传入 confirmed=true。"));
             dialog.getDialogPane().setContent(content);
             dialog.getDialogPane().setPrefSize(760, 620);
 

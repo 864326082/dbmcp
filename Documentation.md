@@ -1,7 +1,7 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Documentation.md
 
-Last updated: 2026-03-24
+Last updated: 2026-03-25
 
 ## Durable Project Facts
 
@@ -28,6 +28,7 @@ Last updated: 2026-03-24
   - `D:\apache-maven-3.9.14\bin\mvn.cmd -q "-Dtest=cn.dbmcp.ui.MainWindowSmokeTest" test`
 - Opt-in live DB JavaFX click-flow:
   - `D:\apache-maven-3.9.14\bin\mvn.cmd -q "-Dtest=cn.dbmcp.ui.MainWindowLiveDbClickFlowTest" "-Ddbmcp.liveUiTest=true" test`
+  - For the current PostgreSQL VM path, add `-Ddbmcp.liveUiDbType=POSTGRESQL -Ddbmcp.liveUiHost=192.168.141.128 -Ddbmcp.liveUiPort=5432 -Ddbmcp.liveUiDatabase=appdb -Ddbmcp.liveUiSchema=public -Ddbmcp.liveUiUsername=dbmcp -Ddbmcp.liveUiPassword=dbmcp123 -Ddbmcp.liveUiTable=dbmcp_ui_preview_sample -Ddbmcp.liveUiExpectedRows=3`
 - Seed retained Dameng sample data for the live UI flow:
   - `D:\apache-maven-3.9.14\bin\mvn.cmd -q -Dexec.mainClass=cn.dbmcp.tools.SeedLiveUiDataMain exec:java`
 - Seed all supported VM engines with release-style sample data:
@@ -60,7 +61,7 @@ Last updated: 2026-03-24
 - SQL Server should default to hiding system catalogs/schemas (`master/model/msdb/tempdb`, `sys/INFORMATION_SCHEMA/guest/db_*`) unless the left-pane “显示系统对象” toggle is enabled
 - MongoDB should use `数据库 / 集合 / 字段` wording in the desktop shell, and Redis should use `逻辑库 / 键 / 字段` wording or key-type-specific terminology where appropriate
 - JavaFX desktop startup should remain non-maximized by default and size itself from the primary screen's visual bounds instead of covering the Windows taskbar
-- MCP tool surface: `list_profiles`, `load_schemas`, `load_tables`, `load_columns`, `preview_data`, `export_mcp_config`
+- MCP tool surface: `list_profiles`, `load_schemas`, `load_tables`, `load_columns`, `preview_data`, `validate_change_sql`, `execute_change_sql`, `export_mcp_config`
 - Masking behavior is now default-visible for unmatched columns; precedence is `manual rule > automatic sensitive template > default visible`
 - Automatic masking now also covers three newer categories: `名称类`, `密码类`, and `账号标识类`
 - `NAME` automatic masking is now scope-gated by default, with the current defaults `table=BIZ_*;column=name` and `table=SYS_USER;column=name`
@@ -132,7 +133,8 @@ Last updated: 2026-03-24
 - Updated 2026-03-23: Oracle / 达梦 `CLOB` preview values must be materialized before the JDBC result set closes. `AbstractJdbcAdapter.previewRows()` now converts `Clob` / `Blob` / `SQLXML` to Java scalars on read, and `MaskingService` keeps a fallback normalization path for any residual JDBC LOB object.
 - Updated 2026-03-23: in PowerShell, pass the app-image skip property as `'-Ddbmcp.skip.msi=true'` when invoking Maven; otherwise the dotted property name may be misparsed.
 - Updated 2026-03-23: this workstation still has a working WiX 3.14 tool payload at `C:\Users\LeeTo\AppData\Local\dbmcp-tools\wix314-bin`. The default shell `PATH` may surface WiX v6 first, so prepend the WiX 3.14 directory before running the `windows-installer` profile.
-- Updated 2026-03-23: with the WiX 3.14 path restored, the current release artifact is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.3.msi`, SHA256 `4A153F0A602AF3BEDF74DE2172969254D8E9AAD77CEBEA900900F9D00468DEA4`.
+- Updated 2026-03-25: with the WiX 3.14 path restored, the current release artifact is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`, SHA256 `1775BA77F6781889B4EFDC9C5B28A7E3453277B994779A57DD199BD4DC99F0A8`.
+- Updated 2026-03-25: this workstation's installed build at `D:\dbmcp` was still `0.1.2` before the final release smoke. It has now been upgraded in place to `0.1.4`, and both installed launchers plus the installed MCP handshake report `0.1.4`.
 - Updated 2026-03-23: in the two-step `jpackage` flow used here (`app-image` then `msi`), `--win-shortcut-prompt` alone did not emit a `DesktopFolder` shortcut. Keep `--win-shortcut` on the main MSI command, and explicitly set `win-shortcut=false` plus `win-menu=false` in `dbmcp-mcp.properties` so the auxiliary MCP launcher does not create user-facing shortcuts.
 - Updated 2026-03-23: `mvn clean` is currently blocked by a lock on `target\tools\plink.exe`; if a fully clean rebuild is needed, release that file handle first.
 - Updated 2026-03-24: GitHub rejects this project's packaged outputs when they are committed into normal history because `target\installer\*.msi` exceeds the recommended blob size and packaged runtime files such as `target\jpackage\**\runtime\lib\modules` exceed the hard 100 MiB limit. Keep `target/` ignored in Git, and publish installers through GitHub Releases instead of repository history.
@@ -154,12 +156,29 @@ Last updated: 2026-03-24
 - Updated 2026-03-21: PostgreSQL `192.168.141.128:5432` and Redis `192.168.141.128:6379` were later brought up successfully by stopping `dbmcp-mysql`, `dbmcp-babelfish`, and `dbmcp-oracle` on the VM first, then starting `dbmcp-postgres` and `dbmcp-redis`.
 - Updated 2026-03-21: the current VM only has 2.6 GiB RAM, so it cannot comfortably keep the MySQL / Babelfish / Oracle / PostgreSQL / Redis container set running all at once. Plan for container switching during manual cross-engine smoke.
 - Updated 2026-03-21: KingbaseES support is code-complete with JDBC driver integration, but live deployment and validation are intentionally not release blockers until a licensed runtime is available.
+- Updated 2026-03-24: desktop UI and MCP server run in separate processes. `Main` creates a fresh `AppContext` for `mcp` mode, so future MCP write permission must be enforced from persisted local settings on the server side, not only from desktop-process memory.
+- Updated 2026-03-24: `AppSettings` plus `SQLiteProfileRepository.loadAppSettings/saveAppSettings` is the existing global-toggle path, and `profile_sensitive_mask_configs` is the existing per-profile boolean-toggle pattern. A future MCP write gate should reuse those persistence shapes instead of relying on exported environment variables.
+- Updated 2026-03-25: MCP write phase-2 is now implemented for relational databases only. The effective gate is `AppSettings.mcpWriteEnabled && ProfileRepository.loadMcpWriteEnabled(profileId)`, and `McpJsonRpcServer` re-reads both persisted values on every `validate_change_sql` / `execute_change_sql` call.
+- Updated 2026-03-25: the first write tool contract is raw-SQL-based but intentionally conservative. `SqlChangeAnalyzer` rejects multi-statement SQL, blocks query/transaction/privilege verbs, blocks account/database-level DDL, and currently only accepts clearly classifiable `ALTER ... ADD` / `ALTER ... DROP`.
+- Updated 2026-03-25: every DDL execution must pass `confirmed=true`; the server does not prove user confirmation itself, but it does enforce the explicit flag and records `confirmed_by_client` in `mcp_write_audit`.
+- Updated 2026-03-25: local write audit persists only normalized SQL hashes plus metadata in `mcp_write_audit`; raw SQL text is intentionally not stored.
+- Updated 2026-03-25: the desktop connection info pane now includes `#global-mcp-write-checkbox` and `#profile-mcp-write-checkbox`, and the MCP help/export copy explains the required workflow `validate_change_sql -> 用户确认 -> execute_change_sql`.
+- Updated 2026-03-25: live PostgreSQL smoke confirmed the new MCP write path works end-to-end on `192.168.141.128:5432/appdb` with `dbmcp/dbmcp123`, including `CREATE -> INSERT -> UPDATE -> ALTER -> DELETE -> DROP` on a temporary table plus audit-row verification.
+- Updated 2026-03-25: a separate long-lived MCP smoke confirmed that the same server process re-reads persisted write settings between requests. Turning off the global or per-profile gate in SQLite immediately changed `validate_change_sql` / `execute_change_sql` behavior without restarting the server process.
+- Updated 2026-03-25: `NavigationEntry.cellId()` for schema nodes always includes a catalog slot. For non-SQL Server trees the selector shape is therefore `#nav-node-schema-empty-<schema>` rather than `#nav-node-schema-<schema>`.
+- Updated 2026-03-25: `MainWindowLiveDbClickFlowTest` now uses the live PostgreSQL path to click the MCP write toggles, wait for persisted `mcpWriteEnabled` / `loadMcpWriteEnabled(profileId)` state, and assert `validate_change_sql` plus `confirmed=true` guidance in both the connection pane and export preview dialog.
+- Updated 2026-03-25: `SqlChangeAnalyzer` now hard-blocks query-backed `CREATE ... AS SELECT` patterns and any DDL outside the conservative whitelist (`CREATE TABLE/INDEX`, `ALTER TABLE ... ADD/DROP`, `DROP TABLE/VIEW/INDEX`, `TRUNCATE TABLE`, `RENAME TABLE/VIEW/INDEX`) to reduce masking-bypass and high-blast-radius risk in `0.1.4`.
+- Updated 2026-03-25: `WriteService` now treats post-commit audit persistence as best-effort. If the remote write succeeds but `mcp_write_audit` insert fails, the service still returns `committed=true` with `auditId=-1` and a warning not to retry the SQL.
+- Updated 2026-03-25: SQL execution failures exposed to MCP clients or persisted into `mcp_write_audit.error_message` are now sanitized to `SQLState` / vendor `Code` (or a generic exception type) instead of raw database exception text.
+- Updated 2026-03-25: `AppContext.updateSettings()` now saves first and mutates in-memory settings second, so a failed desktop write-toggle save cannot leave the UI and server disagreeing about the global gate state.
+- Updated 2026-03-25: the SQL Server JavaFX smoke can be slower under full-suite load; `MainWindowSmokeTest` now gives the business-schema node a 20-second wait budget instead of 10 seconds.
 
 ## Open Knowledge Gaps
 
-- Run a manual JavaFX smoke test and one live end-to-end database workflow through the desktop UI.
+- If release sign-off still wants human eyes-on validation, run a manual JavaFX smoke test (`javafx:run` or installed build). Automated live JavaFX coverage now exercises a PostgreSQL end-to-end desktop path including the MCP write toggles, export guidance, schema/object drill-down, preview rows, and manual rule refresh.
 - On a real SQL Server machine, manually confirm the new browse behavior with both blank-database and fixed-database connections, especially business库优先显示 and the “显示系统对象” toggle.
 - Re-check one Oracle table and one 达梦 table with `CLOB` columns in the installed build, because automated tests now cover generic `Clob` normalization but not a live driver round-trip on this workstation.
+- Decide later whether phase-2 should stay conservative or grow beyond the current relational/raw-SQL first cut into richer DDL coverage, structured mutation tools, or non-relational write support.
 - Updated 2026-03-21: PostgreSQL sample seeding now succeeds into `public.dbmcp_ui_preview_sample`, and Redis sample seeding now succeeds into `db0:dbmcp_ui_preview_string/hash/list/set/zset` once the matching containers are the active VM workload.
 - Consider adding more MCP server tests for tool-call error paths once the protocol surface stabilizes.
 - Updated 2026-03-21: SQL Server-compatible preview rows from Babelfish may return uppercase result-set labels such as `ID` and `CUSTOMER_NAME` even when column metadata is lower-case. `MaskingService` now normalizes preview rows against `ColumnMetadata.columnName()` with a case-insensitive fallback so the desktop preview and MCP `preview_data` stay populated.
@@ -167,10 +186,11 @@ Last updated: 2026-03-24
 - Updated 2026-03-21: the product still keeps a single `SQL Server` database type backed by the official Microsoft JDBC driver; the current VM `1433` endpoint is a Babelfish compatibility environment used for regression coverage, not a separate first-class database type.
 - Updated 2026-03-21: after adding new runtime dependencies, `target/lib` should be refreshed before relying on `target\dbmcp-mcp.cmd`, otherwise launcher-based smoke can miss fresh jars even if compilation succeeds.
 - Updated 2026-03-21: the Windows release pipeline now has a dedicated Maven profile `windows-installer`. Run `-Pwindows-installer -Ddbmcp.skip.msi=true package` to validate the app-image flow without WiX, and run the same profile without `dbmcp.skip.msi` on a WiX-enabled machine to emit the final `.msi`.
-- Updated 2026-03-21: a full installer build has now succeeded on this workstation. The current release artifact is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.2.msi`.
+- Updated 2026-03-21: the first full installer build succeeded on this workstation as `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.2.msi`; later notes record the newer release artifacts.
 - Updated 2026-03-21: if machine-wide WiX 3 installation is blocked by admin policy, the official WiX 3 bundle can still be used by extracting its core payloads to a local tools directory and prepending that directory to `PATH` before running `mvn -Pwindows-installer -DskipTests package`.
 - Updated 2026-03-21: the Windows installer now defaults to `--win-per-user-install` while keeping `--win-dir-chooser`, so non-admin employees can install to a user-chosen path such as `D:\dbmcp` without requiring machine-wide elevation.
 - Updated 2026-03-22: the rebuilt per-user MSI installed successfully to `D:\dbmcp` on this workstation, created Start menu entries under the current user profile, and the installed GUI launcher started successfully from `D:\dbmcp\dbmcp.exe`.
+- Updated 2026-03-25: after the `0.1.4` in-place upgrade, the installed Start menu entry is still only `dbmcp.lnk`; there is no user-facing `dbmcp-mcp` shortcut in the Start menu.
 - Updated 2026-03-22: installed builds should resolve their MCP launcher path from the built-in `jpackage.app-path` property. The earlier `-Ddbmcp.app.dir=$APPDIR` workaround was removed because it did not reliably resolve to the install directory at runtime.
 - Updated 2026-03-22: installed MCP exports must not silently fall back to Maven. `ExportService` now treats the presence of `dbmcp.exe` as an installed-layout signal and throws a user-facing error if `dbmcp-mcp.exe` is missing.
 - Updated 2026-03-22: `McpJsonRpcServer` now reads its reported version from filtered build metadata, so the MSI version and MCP `serverInfo.version` move together on each release.

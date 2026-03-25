@@ -5,7 +5,7 @@
 
   <groupId>cn.dbmcp</groupId>
   <artifactId>dbmcp</artifactId>
-  <version>0.1.3</version>
+  <version>0.1.4</version>
   <name>dbmcp</name>
   <description>中文优先的数据库 MCP 桌面工具与本地服务</description>
 

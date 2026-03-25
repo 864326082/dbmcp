@@ -6,11 +6,14 @@ import cn.dbmcp.core.model.DbType;
 import cn.dbmcp.core.model.MaskMode;
 import cn.dbmcp.core.model.RuleOrigin;
 import cn.dbmcp.core.model.TableMaskColumnState;
+import javafx.scene.Node;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.Labeled;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.TextInputControl;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.stage.Stage;
@@ -27,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -80,10 +84,42 @@ class MainWindowLiveDbClickFlowTest {
                         JavaFxRobotTestSupport.clickOn(harness.robot(), harness.stage(), connectionSelector);
                         JavaFxRobotTestSupport.waitUntil(() ->
                                         harness.stage().getScene().lookup("#auto-sensitive-mask-checkbox") != null
+                                                && harness.stage().getScene().lookup("#global-mcp-write-checkbox") != null
+                                                && harness.stage().getScene().lookup("#profile-mcp-write-checkbox") != null
                                                 && harness.stage().getScene().lookup("#generate-export-preview-button") != null
                                                 && harness.stage().getScene().lookup("#close-window-button") == null,
                                 10,
                                 "connection info pane was not rendered");
+
+                        CheckBox globalMcpWriteBox = (CheckBox) harness.stage().getScene().lookup("#global-mcp-write-checkbox");
+                        CheckBox profileMcpWriteBox = (CheckBox) harness.stage().getScene().lookup("#profile-mcp-write-checkbox");
+                        assertNotNull(globalMcpWriteBox);
+                        assertNotNull(profileMcpWriteBox);
+                        assertFalse(globalMcpWriteBox.isSelected());
+                        assertFalse(profileMcpWriteBox.isSelected());
+                        assertFalse(profileMcpWriteBox.isDisable());
+                        assertTrue(windowContainsText(harness.stage(), "validate_change_sql"));
+                        assertTrue(windowContainsText(harness.stage(), "confirmed=true"));
+
+                        JavaFxRobotTestSupport.runOnFxThread(() -> {
+                            CheckBox globalBox = (CheckBox) harness.stage().getScene().lookup("#global-mcp-write-checkbox");
+                            CheckBox profileBox = (CheckBox) harness.stage().getScene().lookup("#profile-mcp-write-checkbox");
+                            assertNotNull(globalBox);
+                            assertNotNull(profileBox);
+                            globalBox.fire();
+                            profileBox.fire();
+                            return null;
+                        });
+                        JavaFxRobotTestSupport.waitForFxEvents();
+                        waitForMcpWriteEnabled(context, profileId, true, true);
+                        JavaFxRobotTestSupport.waitUntil(() -> {
+                            CheckBox globalBox = (CheckBox) harness.stage().getScene().lookup("#global-mcp-write-checkbox");
+                            CheckBox profileBox = (CheckBox) harness.stage().getScene().lookup("#profile-mcp-write-checkbox");
+                            return globalBox != null
+                                    && globalBox.isSelected()
+                                    && profileBox != null
+                                    && profileBox.isSelected();
+                        }, 10, "mcp write checkboxes did not refresh to selected state");
 
                         CheckBox autoSensitiveMaskBox = (CheckBox) harness.stage().getScene().lookup("#auto-sensitive-mask-checkbox");
                         assertNotNull(autoSensitiveMaskBox);
@@ -114,6 +150,10 @@ class MainWindowLiveDbClickFlowTest {
                         TextArea exportPreviewArea = JavaFxRobotTestSupport.runOnFxThread(() -> findTextArea("#export-preview-dialog-area"));
                         assertNotNull(exportPreviewArea);
                         assertTrue(exportPreviewArea.getText().contains("DBMCP_PROFILE_ID"));
+                        Window exportPreviewWindow = findWindowContaining("#export-preview-dialog-area");
+                        assertNotNull(exportPreviewWindow);
+                        assertTrue(windowContainsText(exportPreviewWindow, "validate_change_sql"));
+                        assertTrue(windowContainsText(exportPreviewWindow, "confirmed=true"));
 
                         JavaFxRobotTestSupport.closeWindowContaining("#export-preview-dialog-area");
                         JavaFxRobotTestSupport.waitUntil(() -> findTextArea("#export-preview-dialog-area") == null,
@@ -266,13 +306,10 @@ class MainWindowLiveDbClickFlowTest {
     }
 
     private static String schemaSelector(LiveDbConfig config) {
-        if (config.dbType() == DbType.SQL_SERVER) {
-            return "#nav-node-schema-"
-                    + NavigationEntry.sanitize(config.database())
-                    + "-"
-                    + NavigationEntry.sanitize(config.schema());
-        }
-        return "#nav-node-schema-" + NavigationEntry.sanitize(config.schema());
+        return "#nav-node-schema-"
+                + NavigationEntry.sanitize(catalogNameFor(config))
+                + "-"
+                + NavigationEntry.sanitize(config.schema());
     }
 
     private static String catalogNameFor(LiveDbConfig config) {
@@ -377,6 +414,23 @@ class MainWindowLiveDbClickFlowTest {
         assertTrue(context.repository().loadAutoSensitiveMaskEnabled(profileId) == expectedValue);
     }
 
+    private static void waitForMcpWriteEnabled(AppContext context,
+                                               long profileId,
+                                               boolean expectedGlobalValue,
+                                               boolean expectedProfileValue) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            boolean globalValue = context.repository().loadAppSettings("mvn").mcpWriteEnabled();
+            boolean profileValue = context.repository().loadMcpWriteEnabled(profileId);
+            if (globalValue == expectedGlobalValue && profileValue == expectedProfileValue) {
+                return;
+            }
+            Thread.sleep(100);
+        }
+        assertTrue(context.repository().loadAppSettings("mvn").mcpWriteEnabled() == expectedGlobalValue);
+        assertTrue(context.repository().loadMcpWriteEnabled(profileId) == expectedProfileValue);
+    }
+
     private record LiveDbConfig(DbType dbType,
                                 String host,
                                 int port,
@@ -405,5 +459,48 @@ class MainWindowLiveDbClickFlowTest {
         private static String blankToNull(String value) {
             return value == null || value.isBlank() ? null : value.trim();
         }
+    }
+
+    private static Window findWindowContaining(String selector) {
+        for (Window window : Window.getWindows()) {
+            if (window instanceof Stage stage && stage.isShowing() && stage.getScene() != null
+                    && stage.getScene().lookup(selector) != null) {
+                return stage;
+            }
+        }
+        return null;
+    }
+
+    private static boolean windowContainsText(Window window, String text) {
+        if (!(window instanceof Stage stage) || !stage.isShowing() || stage.getScene() == null) {
+            return false;
+        }
+        return nodeContainsText(stage.getScene().getRoot(), text);
+    }
+
+    private static boolean nodeContainsText(Node node, String text) {
+        if (node == null || text == null || text.isBlank()) {
+            return false;
+        }
+        if (node instanceof Labeled labeled) {
+            String value = labeled.getText();
+            if (value != null && value.contains(text)) {
+                return true;
+            }
+        }
+        if (node instanceof TextInputControl inputControl) {
+            String value = inputControl.getText();
+            if (value != null && value.contains(text)) {
+                return true;
+            }
+        }
+        if (node instanceof javafx.scene.Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                if (nodeContainsText(child, text)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

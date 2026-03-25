@@ -12,8 +12,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,11 +52,15 @@ class McpJsonRpcServerTest {
             JsonNode loadSchemas = findTool(tools, "load_schemas");
             JsonNode loadColumns = findTool(tools, "load_columns");
             JsonNode previewData = findTool(tools, "preview_data");
+            JsonNode validateChangeSql = findTool(tools, "validate_change_sql");
+            JsonNode executeChangeSql = findTool(tools, "execute_change_sql");
             JsonNode exportConfig = findTool(tools, "export_mcp_config");
 
             assertFalse(loadSchemas.path("inputSchema").has("required"));
             assertEquals(List.of("tableName"), requiredFields(loadColumns.path("inputSchema")));
             assertEquals(List.of("tableName"), requiredFields(previewData.path("inputSchema")));
+            assertEquals(List.of("sql"), requiredFields(validateChangeSql.path("inputSchema")));
+            assertEquals(List.of("sql"), requiredFields(executeChangeSql.path("inputSchema")));
             assertFalse(exportConfig.path("inputSchema").has("required"));
         });
     }
@@ -143,6 +149,125 @@ class McpJsonRpcServerTest {
         });
     }
 
+    @Test
+    void executeChangeSqlRejectsWhenWriteTogglesAreDisabled() throws Exception {
+        withTestContext(context -> {
+            long profileId = context.repository().saveConnection(new ConnectionDraft(
+                    null,
+                    "demo-write-off",
+                    DbType.MYSQL,
+                    "127.0.0.1",
+                    3306,
+                    "appdb",
+                    "appdb",
+                    "dbmcp",
+                    "secret-password",
+                    null,
+                    true
+            ));
+
+            List<JsonNode> responses = runServer(context,
+                    """
+                    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute_change_sql","arguments":{"profileId":%d,"sql":"UPDATE users SET name = 'Alice' WHERE id = 1"}}}
+                    """.formatted(profileId),
+                    """
+                    {"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}
+                    """);
+
+            assertTrue(errorMessage(responses.get(0)).contains("写入"));
+        });
+    }
+
+    @Test
+    void executeChangeSqlRequiresConfirmedForDdl() throws Exception {
+        withTestContext(context -> {
+            long profileId = context.repository().saveConnection(new ConnectionDraft(
+                    null,
+                    "demo-ddl-confirm",
+                    DbType.MYSQL,
+                    "127.0.0.1",
+                    3306,
+                    "appdb",
+                    "appdb",
+                    "dbmcp",
+                    "secret-password",
+                    null,
+                    true
+            ));
+            context.updateSettings(context.settings().withMcpWriteEnabled(true));
+            context.repository().saveMcpWriteEnabled(profileId, true);
+
+            List<JsonNode> responses = runServer(context,
+                    """
+                    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute_change_sql","arguments":{"profileId":%d,"sql":"ALTER TABLE users ADD COLUMN nickname VARCHAR(32)"}}}
+                    """.formatted(profileId),
+                    """
+                    {"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}
+                    """);
+
+            assertTrue(errorMessage(responses.get(0)).contains("confirmed=true"));
+        });
+    }
+
+    @Test
+    void validateChangeSqlMarksNonRelationalProfilesUnsupported() throws Exception {
+        withTestContext(context -> {
+            long profileId = context.repository().saveConnection(new ConnectionDraft(
+                    null,
+                    "demo-redis-readonly",
+                    DbType.REDIS,
+                    "127.0.0.1",
+                    6379,
+                    "0",
+                    null,
+                    "",
+                    "secret-password",
+                    null,
+                    true
+            ));
+
+            List<JsonNode> responses = runServer(context,
+                    """
+                    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"validate_change_sql","arguments":{"profileId":%d,"sql":"DELETE FROM users WHERE id = 1"}}}
+                    """.formatted(profileId),
+                    """
+                    {"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}
+                    """);
+
+            JsonNode payload = parseToolTextPayload(responses.get(0));
+            assertFalse(payload.path("supported").asBoolean());
+            assertFalse(payload.path("allowed").asBoolean());
+            assertEquals("REDIS", payload.path("dbType").asText());
+        });
+    }
+
+    @Test
+    void safeMessageSanitizesSqlExceptionBeforeReturningToMcpClient() throws Exception {
+        withTestContext(context -> {
+            McpJsonRpcServer server = new McpJsonRpcServer(
+                    context,
+                    new ByteArrayInputStream(new byte[0]),
+                    new ByteArrayOutputStream(),
+                    new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)
+            );
+            Method safeMessage = McpJsonRpcServer.class.getDeclaredMethod("safeMessage", Exception.class);
+            safeMessage.setAccessible(true);
+
+            String message = (String) safeMessage.invoke(
+                    server,
+                    new IllegalStateException(
+                            "wrapper",
+                            new SQLException("syntax error near UPDATE users SET password='secret'", "42000", 1064)
+                    )
+            );
+
+            assertTrue(message.contains("SQLState=42000"));
+            assertTrue(message.contains("Code=1064"));
+            assertFalse(message.contains("password"));
+            assertFalse(message.contains("secret"));
+        });
+    }
+
     private void withTestContext(ThrowingConsumer<AppContext> consumer) throws Exception {
         synchronized (SYSTEM_PROPERTY_LOCK) {
             String originalUserHome = System.getProperty("user.home");
@@ -206,6 +331,10 @@ class McpJsonRpcServerTest {
         assertTrue(content.isArray());
         assertEquals("text", content.get(0).path("type").asText());
         return objectMapper.readTree(content.get(0).path("text").asText());
+    }
+
+    private String errorMessage(JsonNode response) {
+        return response.path("error").path("message").asText();
     }
 
     private JsonNode findTool(JsonNode tools, String name) {

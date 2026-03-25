@@ -9,6 +9,7 @@ import cn.dbmcp.core.model.MaskMode;
 import cn.dbmcp.core.model.MaskRule;
 import cn.dbmcp.core.model.MaskScopeType;
 import cn.dbmcp.core.model.MaskTemplate;
+import cn.dbmcp.core.model.McpWriteAudit;
 import cn.dbmcp.core.service.CryptoService;
 
 import java.nio.file.Path;
@@ -87,6 +88,31 @@ public final class SQLiteProfileRepository implements ProfileRepository {
                         profile_id INTEGER PRIMARY KEY,
                         auto_sensitive_mask_enabled INTEGER NOT NULL DEFAULT 0,
                         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        FOREIGN KEY(profile_id) REFERENCES connection_profiles(id) ON DELETE CASCADE
+                    )
+                    """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS profile_mcp_configs (
+                        profile_id INTEGER PRIMARY KEY,
+                        mcp_write_enabled INTEGER NOT NULL DEFAULT 0,
+                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        FOREIGN KEY(profile_id) REFERENCES connection_profiles(id) ON DELETE CASCADE
+                    )
+                    """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS mcp_write_audit (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        profile_id INTEGER NOT NULL,
+                        db_type TEXT NOT NULL,
+                        statement_class TEXT NOT NULL,
+                        statement_type TEXT NOT NULL,
+                        destructive INTEGER NOT NULL DEFAULT 0,
+                        confirmed_by_client INTEGER NOT NULL DEFAULT 0,
+                        statement_hash TEXT NOT NULL,
+                        success INTEGER NOT NULL DEFAULT 0,
+                        update_count INTEGER,
+                        error_message TEXT,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         FOREIGN KEY(profile_id) REFERENCES connection_profiles(id) ON DELETE CASCADE
                     )
                     """);
@@ -267,6 +293,7 @@ public final class SQLiteProfileRepository implements ProfileRepository {
         int previewLimit = defaults.previewLimit();
         Long activeProfileId = defaults.activeProfileId();
         boolean showSystemObjects = defaults.showSystemObjects();
+        boolean mcpWriteEnabled = defaults.mcpWriteEnabled();
         try (Connection connection = open();
              PreparedStatement statement = connection.prepareStatement("SELECT setting_key, setting_value FROM app_settings");
              ResultSet resultSet = statement.executeQuery()) {
@@ -281,10 +308,12 @@ public final class SQLiteProfileRepository implements ProfileRepository {
                     activeProfileId = parseLongSetting(value);
                 } else if ("navigation.show_system_objects".equals(key)) {
                     showSystemObjects = Boolean.parseBoolean(value);
+                } else if ("mcp.write.enabled".equals(key)) {
+                    mcpWriteEnabled = Boolean.parseBoolean(value);
                 }
             }
         }
-        return new AppSettings(mavenCommand, previewLimit, activeProfileId, showSystemObjects);
+        return new AppSettings(mavenCommand, previewLimit, activeProfileId, showSystemObjects, mcpWriteEnabled);
     }
 
     @Override
@@ -293,6 +322,7 @@ public final class SQLiteProfileRepository implements ProfileRepository {
             upsertSetting(connection, "maven.command", settings.mavenCommand());
             upsertSetting(connection, "preview.limit", String.valueOf(settings.previewLimit()));
             upsertSetting(connection, "navigation.show_system_objects", String.valueOf(settings.showSystemObjects()));
+            upsertSetting(connection, "mcp.write.enabled", String.valueOf(settings.mcpWriteEnabled()));
             if (settings.activeProfileId() != null) {
                 upsertSetting(connection, "active.profile.id", String.valueOf(settings.activeProfileId()));
             } else {
@@ -374,6 +404,81 @@ public final class SQLiteProfileRepository implements ProfileRepository {
             statement.setInt(2, enabled ? 1 : 0);
             statement.executeUpdate();
         }
+    }
+
+    @Override
+    public boolean loadMcpWriteEnabled(long profileId) throws Exception {
+        try (Connection connection = open();
+             PreparedStatement statement = connection.prepareStatement("""
+                     SELECT mcp_write_enabled
+                     FROM profile_mcp_configs
+                     WHERE profile_id = ?
+                     """)) {
+            statement.setLong(1, profileId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) != 0;
+            }
+        }
+    }
+
+    @Override
+    public void saveMcpWriteEnabled(long profileId, boolean enabled) throws Exception {
+        requireProfile(profileId);
+        try (Connection connection = open();
+             PreparedStatement statement = connection.prepareStatement("""
+                     INSERT INTO profile_mcp_configs (profile_id, mcp_write_enabled, updated_at)
+                     VALUES (?, ?, CURRENT_TIMESTAMP)
+                     ON CONFLICT(profile_id) DO UPDATE
+                     SET mcp_write_enabled = excluded.mcp_write_enabled,
+                         updated_at = CURRENT_TIMESTAMP
+                     """)) {
+            statement.setLong(1, profileId);
+            statement.setInt(2, enabled ? 1 : 0);
+            statement.executeUpdate();
+        }
+    }
+
+    @Override
+    public long saveMcpWriteAudit(McpWriteAudit audit) throws Exception {
+        requireProfile(audit.profileId());
+        try (Connection connection = open();
+             PreparedStatement statement = connection.prepareStatement("""
+                     INSERT INTO mcp_write_audit (
+                         profile_id,
+                         db_type,
+                         statement_class,
+                         statement_type,
+                         destructive,
+                         confirmed_by_client,
+                         statement_hash,
+                         success,
+                         update_count,
+                         error_message
+                     )
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     """, Statement.RETURN_GENERATED_KEYS)) {
+            statement.setLong(1, audit.profileId());
+            statement.setString(2, audit.dbType().name());
+            statement.setString(3, audit.statementClass().name());
+            statement.setString(4, audit.statementType());
+            statement.setInt(5, audit.destructive() ? 1 : 0);
+            statement.setInt(6, audit.confirmedByClient() ? 1 : 0);
+            statement.setString(7, audit.statementHash());
+            statement.setInt(8, audit.success() ? 1 : 0);
+            if (audit.updateCount() == null) {
+                statement.setNull(9, java.sql.Types.INTEGER);
+            } else {
+                statement.setInt(9, audit.updateCount());
+            }
+            statement.setString(10, blankToNull(audit.errorMessage()));
+            statement.executeUpdate();
+            try (ResultSet generatedKeys = statement.getGeneratedKeys()) {
+                if (generatedKeys.next()) {
+                    return generatedKeys.getLong(1);
+                }
+            }
+        }
+        throw new IllegalStateException("保存 MCP 写入审计失败");
     }
 
     private Connection open() throws SQLException {
