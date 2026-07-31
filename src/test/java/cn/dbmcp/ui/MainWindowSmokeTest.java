@@ -72,6 +72,8 @@ class MainWindowSmokeTest {
                         JavaFxRobotTestSupport.clickOn(harness.robot(), harness.stage(), connectionNodeSelector);
                         JavaFxRobotTestSupport.waitUntil(() -> {
                             return harness.stage().getScene().lookup("#auto-sensitive-mask-checkbox") != null
+                                    && harness.stage().getScene().lookup("#global-mcp-query-checkbox") != null
+                                    && harness.stage().getScene().lookup("#profile-mcp-query-checkbox") != null
                                     && harness.stage().getScene().lookup("#global-mcp-write-checkbox") != null
                                     && harness.stage().getScene().lookup("#profile-mcp-write-checkbox") != null
                                     && harness.stage().getScene().lookup("#export-target-box") != null
@@ -99,6 +101,26 @@ class MainWindowSmokeTest {
                         CheckBox autoSensitiveMaskBox = (CheckBox) harness.stage().getScene().lookup("#auto-sensitive-mask-checkbox");
                         assertNotNull(autoSensitiveMaskBox);
                         assertTrue(autoSensitiveMaskBox.isSelected());
+
+                        JavaFxRobotTestSupport.runOnFxThread(() -> {
+                            CheckBox globalBox = (CheckBox) harness.stage().getScene().lookup("#global-mcp-query-checkbox");
+                            CheckBox profileBox = (CheckBox) harness.stage().getScene().lookup("#profile-mcp-query-checkbox");
+                            assertNotNull(globalBox);
+                            assertNotNull(profileBox);
+                            globalBox.fire();
+                            profileBox.fire();
+                            return null;
+                        });
+                        JavaFxRobotTestSupport.waitForFxEvents();
+                        waitForMcpQueryEnabled(context, savedProfile.id(), true, true);
+                        JavaFxRobotTestSupport.waitUntil(() -> {
+                            CheckBox globalBox = (CheckBox) harness.stage().getScene().lookup("#global-mcp-query-checkbox");
+                            CheckBox profileBox = (CheckBox) harness.stage().getScene().lookup("#profile-mcp-query-checkbox");
+                            return globalBox != null
+                                    && globalBox.isSelected()
+                                    && profileBox != null
+                                    && profileBox.isSelected();
+                        }, 10, "mcp query checkboxes did not refresh to selected state");
 
                         JavaFxRobotTestSupport.runOnFxThread(() -> {
                             CheckBox globalBox = (CheckBox) harness.stage().getScene().lookup("#global-mcp-write-checkbox");
@@ -491,6 +513,23 @@ class MainWindowSmokeTest {
         }
         assertTrue(context.repository().loadAppSettings("mvn").mcpWriteEnabled() == expectedGlobalValue);
         assertTrue(context.repository().loadMcpWriteEnabled(profileId) == expectedProfileValue);
+    }
+
+    private void waitForMcpQueryEnabled(AppContext context,
+                                        long profileId,
+                                        boolean expectedGlobalValue,
+                                        boolean expectedProfileValue) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            boolean globalValue = context.repository().loadAppSettings("mvn").mcpQueryEnabled();
+            boolean profileValue = context.repository().loadMcpQueryEnabled(profileId);
+            if (globalValue == expectedGlobalValue && profileValue == expectedProfileValue) {
+                return;
+            }
+            Thread.sleep(100);
+        }
+        assertTrue(context.repository().loadAppSettings("mvn").mcpQueryEnabled() == expectedGlobalValue);
+        assertTrue(context.repository().loadMcpQueryEnabled(profileId) == expectedProfileValue);
     }
 
     private static int countSecondaryWindows(Stage primaryStage) {

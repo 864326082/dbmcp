@@ -1,7 +1,7 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Documentation.md
 
-Last updated: 2026-03-25
+Last updated: 2026-07-31
 
 ## Durable Project Facts
 
@@ -174,6 +174,14 @@ Last updated: 2026-03-25
 - Updated 2026-03-25: SQL execution failures exposed to MCP clients or persisted into `mcp_write_audit.error_message` are now sanitized to `SQLState` / vendor `Code` (or a generic exception type) instead of raw database exception text.
 - Updated 2026-03-25: `AppContext.updateSettings()` now saves first and mutates in-memory settings second, so a failed desktop write-toggle save cannot leave the UI and server disagreeing about the global gate state.
 - Updated 2026-03-25: the SQL Server JavaFX smoke can be slower under full-suite load; `MainWindowSmokeTest` now gives the business-schema node a 20-second wait budget instead of 10 seconds.
+
+- Updated 2026-07-31: the MCP server now has independent relational read-query tools, `validate_query_sql` and `execute_query_sql`. They accept only one lexical `SELECT` / `WITH` statement, reject writes/DDL/control/locking/`SELECT INTO`/multi-statement input, and bind optional scalar `?` parameters.
+- Updated 2026-07-31: query authorization is persisted separately from write authorization. The effective gate is `AppSettings.mcpQueryEnabled && ProfileRepository.loadMcpQueryEnabled(profileId)`, and the MCP server re-reads both values from SQLite on every query call.
+- Updated 2026-07-31: query defaults are 200 rows, 10 seconds, and 1 MiB; product hard caps are 1,000 rows, 30 seconds, and 5 MiB. The JavaFX Tools menu exposes a validated global limit dialog, while the connection pane shows the effective limits.
+- Updated 2026-07-31: JDBC query results carry `ResultSetMetaData` source catalog/schema/table/column information. `MaskingService.applyQueryMasking` applies existing manual/automatic/default rules to traceable columns and replaces untraceable expression values with `[已隐藏：无法确认来源]`.
+- Updated 2026-07-31: `mcp_query_audit` stores only profile/database, statement type/hash, success, row count, truncation, duration, and sanitized error metadata; raw SQL, parameters, and results are not persisted.
+- Updated 2026-07-31: this workstation uses `D:\Program Files\jdk-21.0.10+7` and `D:\Program Files\apache-maven-3.8.4\bin\mvn.cmd` for Java 21 verification; the older `Eclipse Adoptium` / Maven 3.9.14 paths in the original bootstrap notes are unavailable here.
+- Updated 2026-07-31: after adding the query tools, the Windows launcher smoke test must drain stdout/stderr while waiting for the child process; otherwise the larger `tools/list` response can fill the pipe before the server receives the later shutdown frame. The test now does this and the full suite passes (124 tests, 1 skipped).
 
 ## Open Knowledge Gaps
 

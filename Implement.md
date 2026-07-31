@@ -1,7 +1,7 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Implement.md
 
-Last updated: 2026-03-25
+Last updated: 2026-07-31
 
 ## Current Implementation Map
 
@@ -11,7 +11,7 @@ Last updated: 2026-03-25
 - `0.1.3` scoped `NAME` auto-masking: scope-rule model, persisted settings, non-destructive keyword editor save flow, and regression coverage
 - `src/main/java/cn/dbmcp/core/adapter`: draft-routed adapters for SQL Server, Oracle, MySQL, Dameng, PostgreSQL, KingbaseES, MongoDB, and Redis
 - `src/main/java/cn/dbmcp/core/model`: domain records and enums
-- `src/main/java/cn/dbmcp/core/service`: connection routing/validation, metadata loading, masking, crypto, export services
+- `src/main/java/cn/dbmcp/core/service`: connection routing/validation, metadata loading, masked query execution, masking, crypto, export services
 - `src/main/java/cn/dbmcp/core/store`: SQLite persistence
 - `src/main/java/cn/dbmcp/ui`: JavaFX main window shell
 - `src/main/java/cn/dbmcp/mcp`: stdio JSON-RPC MCP server
@@ -19,12 +19,21 @@ Last updated: 2026-03-25
 - `src/main/resources/cn/dbmcp/ui/app.css`: desktop styling
 - `src/test/java/cn/dbmcp`: repository and masking tests
 
+## 2026-07-31 AI SQL Query MCP
+
+- Added `SqlQueryAnalyzer`, `QueryService`, `QueryLimits`, `SqlQueryAnalysis`, `QueryColumn`, `QueryResult`, and `McpQueryAudit` for bounded relational read queries.
+- `DatabaseAdapter` now exposes optional read-query support; `AbstractJdbcAdapter` executes prepared read-only statements with `setReadOnly`, row limits, query timeout, source-column metadata, and result-size truncation.
+- `MaskingService.applyQueryMasking` uses JDBC source provenance for direct/aliased columns and hides values from untraceable expressions with `[已隐藏：无法确认来源]`.
+- `AppSettings` / `SQLiteProfileRepository` persist independent global query enablement and 200-row / 10-second / 1 MiB default limits; `profile_mcp_configs` stores the per-profile query gate and `mcp_query_audit` stores metadata-only query audit rows.
+- `McpJsonRpcServer` exposes `validate_query_sql` and `execute_query_sql`; the server re-reads persisted query gates on every call and never stores raw query SQL or parameters.
+- `NavicatWorkspaceWindow` exposes global/profile query checkboxes, a Tools-menu query safety settings dialog, current effective limits, and updated MCP help text.
+- New regression coverage includes `SqlQueryAnalyzerTest`, `QueryServiceTest`, query masking tests, SQLite settings/audit tests, MCP permission/tool-schema tests, and JavaFX query-toggle coverage.
+
 ## Durable Notes
 
 - The project is implemented as a Java 21 + JavaFX + Maven application.
 - MCP transport uses a local stdio JSON-RPC server so IDEs can launch it as a process.
-- The user has Maven installed at `D:\apache-maven-3.9.14\bin\mvn.cmd`.
-- The current shell may need `JAVA_HOME=D:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot` set explicitly before Maven commands.
+- This workstation uses Maven at `D:\Program Files\apache-maven-3.8.4\bin\mvn.cmd` and JDK 21 at `D:\Program Files\jdk-21.0.10+7`; the older bootstrap paths are not present here.
 - `SQLiteProfileRepository` enables SQLite foreign keys per connection, preserves existing encrypted passwords on blank-password updates, and falls back safely when persisted app settings are malformed.
 - `AppPaths` now supports a test-oriented `dbmcp.userDataDir` system property so UI smoke tests can isolate dbmcp state without redirecting the whole `user.home`.
 - `MainWindow` is now a thin wrapper around `NavicatWorkspaceWindow`.

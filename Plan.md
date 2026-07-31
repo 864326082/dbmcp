@@ -1,11 +1,11 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Plan.md
 
-Last updated: 2026-03-25
+Last updated: 2026-07-31
 
 ## Current Status
 
-Active objective: ship `0.1.4` with the hardened phase-2 MCP write path, green automated regressions, and a freshly built Windows installer ready for final manual release smoke.
+Active objective: add a safe, masked, relational read-only SQL MCP path so AI clients can generate and execute their own queries through dbmcp.
 
 ## How To Use This File
 
@@ -16,9 +16,9 @@ Active objective: ship `0.1.4` with the hardened phase-2 MCP write path, green a
 
 ## Objective
 
-- Goal: close the multi-agent release-review findings on the new MCP write feature, then ship `0.1.4` with a rebuilt MSI and explicit final manual-smoke follow-up.
-- Why it matters: phase-2 MCP write is powerful enough that misleading success/failure semantics, raw-SQL leakage, or overly broad DDL allowance would create real release risk even if the rest of the desktop workflow stays healthy.
-- Acceptance criteria: successful writes stay successful even if local audit persistence fails, write/audit/MCP error paths no longer leak raw SQL text, conservative DDL rules block query-backed or out-of-scope DDL, automated regressions are green, and a `0.1.4` MSI plus SHA256 are recorded for final manual sign-off.
+- Goal: let AI clients call `validate_query_sql` and `execute_query_sql` for bounded, masked SQL Server/MySQL/Oracle/达梦/PostgreSQL/KingbaseES reads while keeping MongoDB/Redis on the existing contract.
+- Why it matters: the current MCP surface can browse metadata and preview tables but cannot answer arbitrary business questions; direct SQL support is the natural AI workflow, so the new path must not bypass existing masking or write authorization.
+- Acceptance criteria: single-statement SELECT/WITH validation, scalar parameter binding, independent global/profile query gates, persisted row/time/byte limits, source-aware masking with derived-column hiding, query audit without raw SQL, green regression tests, and documented desktop/MCP usage.
 
 ## Milestones
 
@@ -48,6 +48,11 @@ Active objective: ship `0.1.4` with the hardened phase-2 MCP write path, green a
 - [x] Correct SQL Server browsing to use `连接 -> 数据库 -> Schema -> 对象` with default-hidden system objects
 - [x] Tighten `EMAIL_BASIC` masking for embedded emails and multi-level domains
 - [ ] Decide whether KingbaseES live deployment should be a pre-release step or a documented follow-up
+- [x] Add relational read-only SQL query models, analyzer, JDBC execution, and source-aware masking
+- [x] Add independent MCP query permissions, limits, SQLite persistence, and query audit
+- [x] Add `validate_query_sql` / `execute_query_sql` MCP tools and JavaFX query settings
+- [x] Add query analyzer, masking, repository, MCP, and JavaFX regression coverage
+- [ ] Run live PostgreSQL/MySQL MCP query smoke and manual JavaFX query-settings smoke
 
 ## Risks And Blockers
 
@@ -64,6 +69,9 @@ Active objective: ship `0.1.4` with the hardened phase-2 MCP write path, green a
 - The current VM container set is switched to PostgreSQL + Redis for this round; if MySQL / Babelfish / Oracle need to be re-tested, their containers must be started again and PostgreSQL / Redis may need to be stopped to stay within memory limits.
 - `javafx:run` remains an actual manual smoke step; automated JavaFX tests are useful regressions, not a full replacement for release-time desktop verification.
 - Codex should decide whether to use subagents based on coupling and parallelism, not by default.
+- Read-only SQL execution is application-gated and uses `Connection.setReadOnly(true)`; production connections should still use database-native read-only credentials.
+- Query source provenance depends on JDBC `ResultSetMetaData`; expressions and columns without source table/column metadata are returned as safe placeholders.
+- Current shell has JDK 21 at `D:\Program Files\jdk-21.0.10+7` and Maven 3.8.4 at `D:\Program Files\apache-maven-3.8.4\bin\mvn.cmd`; the paths in older release notes are not present on this workstation.
 - The `windows-installer` Maven profile is now the intended release path for employee-facing Windows delivery. The current verified artifact is a per-user MSI that installs successfully without admin elevation and can target a non-`C:` path such as `D:\dbmcp`.
 - Before shipping the next MSI, keep the package/app version and MCP `serverInfo.version` in sync, and make installed MCP exports fail fast if `dbmcp-mcp.exe` is missing instead of silently falling back to Maven.
 - Multi-agent review on 2026-03-22 found and fixed the stale refresh-context bug plus the installer/export release issues around version drift, installed-path launcher resolution, and packaged MCP launcher execution coverage.
@@ -147,3 +155,12 @@ Active objective: ship `0.1.4` with the hardened phase-2 MCP write path, green a
 - [x] Bump the workspace to `0.1.4` and rebuild the Windows installer
 - [x] Upgrade the local installed build in `D:\dbmcp` to `0.1.4` and verify the installed MCP handshake/version
 - [ ] Run the final human release smoke on the installed `0.1.4` build
+
+## 2026-07-31 AI SQL Query MCP
+
+- Implemented the relational read-only query path behind `validate_query_sql` and `execute_query_sql`.
+- Query permissions are independent from MCP write permissions: global `mcp.query.enabled` plus per-profile `mcp_query_enabled` must both be true.
+- Query limits default to 200 rows / 10 seconds / 1 MiB and are capped at 1,000 rows / 30 seconds / 5 MiB.
+- Direct JDBC result columns use source provenance for masking; untraceable expressions are hidden with `[已隐藏：无法确认来源]`.
+- `mvn -q -DskipTests compile` and `mvn -q test` pass locally; the launcher smoke test now consumes child-process output concurrently so the expanded `tools/list` response cannot self-deadlock on Windows pipes.
+- Remaining release work is a live PostgreSQL/MySQL query smoke and a manual JavaFX check of the new query settings dialog.

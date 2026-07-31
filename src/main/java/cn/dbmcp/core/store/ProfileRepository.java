@@ -5,6 +5,7 @@ import cn.dbmcp.config.SensitiveColumnSettings;
 import cn.dbmcp.core.model.ConnectionDraft;
 import cn.dbmcp.core.model.ConnectionProfile;
 import cn.dbmcp.core.model.MaskRule;
+import cn.dbmcp.core.model.McpQueryAudit;
 import cn.dbmcp.core.model.McpWriteAudit;
 
 import java.util.List;
@@ -46,4 +47,16 @@ public interface ProfileRepository {
     void saveMcpWriteEnabled(long profileId, boolean enabled) throws Exception;
 
     long saveMcpWriteAudit(McpWriteAudit audit) throws Exception;
+
+    default boolean loadMcpQueryEnabled(long profileId) throws Exception {
+        return false;
+    }
+
+    default void saveMcpQueryEnabled(long profileId, boolean enabled) throws Exception {
+        throw new UnsupportedOperationException("当前仓储未实现 MCP 查询设置。");
+    }
+
+    default long saveMcpQueryAudit(McpQueryAudit audit) throws Exception {
+        throw new UnsupportedOperationException("当前仓储未实现 MCP 查询审计。");
+    }
 }

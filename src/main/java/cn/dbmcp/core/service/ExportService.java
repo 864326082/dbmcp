@@ -144,7 +144,7 @@ public final class ExportService {
                     suggestedFileName,
                     content,
                     ExportedMcpConfig.ContentFormat.JSON,
-                    usageHint
+                    withQuerySafetyHint(usageHint)
             );
         } catch (Exception ex) {
             throw new IllegalStateException("导出 MCP 配置失败", ex);
@@ -166,8 +166,12 @@ public final class ExportService {
                 "config.toml",
                 content.toString(),
                 ExportedMcpConfig.ContentFormat.TOML,
-                "合并到 ~/.codex/config.toml 或项目 .codex/config.toml；Codex 官方文档使用 TOML 的 mcp_servers 配置。"
+                withQuerySafetyHint("合并到 ~/.codex/config.toml 或项目 .codex/config.toml；Codex 官方文档使用 TOML 的 mcp_servers 配置。")
         );
+    }
+
+    private String withQuerySafetyHint(String usageHint) {
+        return usageHint + " 查询工具默认关闭；开启后仅允许受限的只读 SELECT / WITH，结果会按行数、超时、大小和现有脱敏规则处理；导出配置本身不会授予查询或写入权限。";
     }
 
     private String tomlArray(List<String> values) {

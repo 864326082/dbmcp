@@ -2,6 +2,9 @@ package cn.dbmcp.core.adapter;
 
 import cn.dbmcp.core.model.ColumnMetadata;
 import cn.dbmcp.core.model.ConnectionDraft;
+import cn.dbmcp.core.model.QueryColumn;
+import cn.dbmcp.core.model.QueryLimits;
+import cn.dbmcp.core.model.QueryResult;
 import cn.dbmcp.core.model.SchemaMetadata;
 import cn.dbmcp.core.model.TableMetadata;
 
@@ -14,6 +17,7 @@ import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -93,6 +97,20 @@ public abstract class AbstractJdbcAdapter implements DatabaseAdapter {
     @Override
     public boolean supportsWriteSql() {
         return true;
+    }
+
+    @Override
+    public boolean supportsReadQuery() {
+        return true;
+    }
+
+    @Override
+    public QueryResult executeReadQuery(ConnectionDraft draft,
+                                        String sql,
+                                        List<Object> parameters,
+                                        QueryLimits limits) throws Exception {
+        QueryLimits safeLimits = limits == null ? QueryLimits.defaults() : limits.clampToProductLimits();
+        return withConnection(draft, connection -> executeReadQuery(connection, sql, parameters, safeLimits));
     }
 
     @Override
@@ -226,6 +244,150 @@ public abstract class AbstractJdbcAdapter implements DatabaseAdapter {
             }
         }
         return rows;
+    }
+
+    protected QueryResult executeReadQuery(Connection connection,
+                                           String sql,
+                                           List<Object> parameters,
+                                           QueryLimits limits) throws SQLException {
+        long startedAt = System.nanoTime();
+        QueryLimits safeLimits = limits.clampToProductLimits();
+        int rowLimit = safeLimits.maxRows();
+        long maxResultBytes = safeLimits.maxResultBytes();
+        List<QueryColumn> columns = new ArrayList<>();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        long resultBytes = 0L;
+        boolean truncated = false;
+        String truncationReason = "";
+
+        connection.setReadOnly(true);
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            bindQueryParameters(statement, parameters);
+            statement.setMaxRows(rowLimit + 1);
+            statement.setQueryTimeout(safeLimits.timeoutSeconds());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                ResultSetMetaData metaData = resultSet.getMetaData();
+                int columnCount = metaData.getColumnCount();
+                List<String> labels = uniqueColumnLabels(metaData, columnCount);
+                for (int index = 1; index <= columnCount; index++) {
+                    columns.add(queryColumn(metaData, index, labels.get(index - 1)));
+                }
+
+                while (resultSet.next()) {
+                    if (rows.size() >= rowLimit) {
+                        truncated = true;
+                        truncationReason = "ROW_LIMIT";
+                        break;
+                    }
+                    Map<String, Object> row = new java.util.LinkedHashMap<>();
+                    long rowBytes = 0L;
+                    for (int index = 1; index <= columnCount; index++) {
+                        Object value = materializeQueryValue(resultSet.getObject(index));
+                        row.put(labels.get(index - 1), value);
+                        rowBytes += estimateValueBytes(value);
+                    }
+                    if (resultBytes + rowBytes > maxResultBytes) {
+                        truncated = true;
+                        truncationReason = "RESULT_BYTES";
+                        break;
+                    }
+                    rows.add(row);
+                    resultBytes += rowBytes;
+                }
+            }
+        }
+
+        return new QueryResult(
+                columns,
+                rows,
+                truncated,
+                truncationReason,
+                (System.nanoTime() - startedAt) / 1_000_000L,
+                resultBytes
+        );
+    }
+
+    private void bindQueryParameters(PreparedStatement statement, List<Object> parameters) throws SQLException {
+        if (parameters == null || parameters.isEmpty()) {
+            return;
+        }
+        for (int index = 0; index < parameters.size(); index++) {
+            Object parameter = parameters.get(index);
+            if (parameter != null
+                    && !(parameter instanceof String)
+                    && !(parameter instanceof Number)
+                    && !(parameter instanceof Boolean)
+                    && !(parameter instanceof byte[])) {
+                throw new IllegalArgumentException("查询参数只支持字符串、数字、布尔值、二进制值或 null。");
+            }
+            statement.setObject(index + 1, parameter);
+        }
+    }
+
+    private List<String> uniqueColumnLabels(ResultSetMetaData metaData, int columnCount) throws SQLException {
+        List<String> labels = new ArrayList<>(columnCount);
+        Map<String, Integer> occurrences = new java.util.LinkedHashMap<>();
+        for (int index = 1; index <= columnCount; index++) {
+            String label = trimToNull(metaData.getColumnLabel(index));
+            if (label == null) {
+                label = trimToNull(metaData.getColumnName(index));
+            }
+            if (label == null) {
+                label = "column_" + index;
+            }
+            String key = label.toLowerCase(java.util.Locale.ROOT);
+            int occurrence = occurrences.merge(key, 1, Integer::sum);
+            labels.add(occurrence == 1 ? label : label + "#" + occurrence);
+        }
+        return labels;
+    }
+
+    private QueryColumn queryColumn(ResultSetMetaData metaData, int index, String label) {
+        String dataType = safeMetadataValue(() -> metaData.getColumnTypeName(index));
+        String sourceCatalog = safeMetadataValue(() -> metaData.getCatalogName(index));
+        String sourceSchema = safeMetadataValue(() -> metaData.getSchemaName(index));
+        String sourceTable = safeMetadataValue(() -> metaData.getTableName(index));
+        String sourceColumn = safeMetadataValue(() -> metaData.getColumnName(index));
+        boolean traceable = !sourceTable.isBlank() && !sourceColumn.isBlank();
+        return new QueryColumn(
+                label,
+                dataType,
+                sourceCatalog,
+                sourceSchema,
+                sourceTable,
+                sourceColumn,
+                traceable,
+                false,
+                null
+        );
+    }
+
+    private Object materializeQueryValue(Object value) throws SQLException {
+        return materializePreviewValue(value);
+    }
+
+    private long estimateValueBytes(Object value) {
+        if (value == null) {
+            return 4L;
+        }
+        if (value instanceof byte[] bytes) {
+            return bytes.length;
+        }
+        return String.valueOf(value).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+    }
+
+    private String safeMetadataValue(SqlMetadataReader reader) {
+        try {
+            String value = reader.read();
+            return value == null ? "" : value.trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    @FunctionalInterface
+    private interface SqlMetadataReader {
+        String read() throws Exception;
     }
 
     protected abstract String driverClassName();

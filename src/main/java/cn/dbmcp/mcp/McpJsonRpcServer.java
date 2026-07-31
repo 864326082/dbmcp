@@ -9,8 +9,12 @@ import cn.dbmcp.core.model.ConnectionProfile;
 import cn.dbmcp.core.model.ExportedMcpConfig;
 import cn.dbmcp.core.model.IdeTarget;
 import cn.dbmcp.core.model.PreviewData;
+import cn.dbmcp.core.model.QueryColumn;
+import cn.dbmcp.core.model.QueryLimits;
+import cn.dbmcp.core.model.QueryResult;
 import cn.dbmcp.core.model.SchemaMetadata;
 import cn.dbmcp.core.model.SqlChangeAnalysis;
+import cn.dbmcp.core.model.SqlQueryAnalysis;
 import cn.dbmcp.core.model.TableMetadata;
 import cn.dbmcp.core.model.WriteExecutionResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -30,6 +34,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.AbstractMap;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.List;
@@ -224,6 +229,21 @@ public final class McpJsonRpcServer {
                         property("tableName", "string", "Object name"),
                         property("limit", "integer", "Preview row limit")),
                         "tableName")));
+        tools.add(tool("validate_query_sql",
+                "Analyze one single read-only SELECT or WITH query before execution. Writes, DDL, transaction control, metadata commands, locking clauses, and multi-statement scripts are rejected. profileId can be omitted when DBMCP_PROFILE_ID is configured.",
+                schema(properties(
+                        property("profileId", "integer", "Connection profile id"),
+                        property("sql", "string", "One single read-only SELECT or WITH query")),
+                        "sql")));
+        tools.add(tool("execute_query_sql",
+                "Execute one validated read-only SELECT or WITH query. The server re-validates the SQL and permissions on every call, binds optional scalar ? parameters, applies row/time/result-size limits, and masks returned columns before exposing them.",
+                schema(properties(
+                        property("profileId", "integer", "Connection profile id"),
+                        property("sql", "string", "One single read-only SELECT or WITH query"),
+                        scalarArrayProperty("parameters", "Optional scalar values bound to ? placeholders in order"),
+                        property("limit", "integer", "Optional requested row limit; it is clamped to the desktop setting"),
+                        property("timeoutSeconds", "integer", "Optional requested timeout; it is clamped to the desktop setting")),
+                        "sql")));
         tools.add(tool("validate_change_sql",
                 "Analyze one DML or DDL SQL statement before execution. Call this first, explain the risk to the user, then execute only after confirmation. profileId can be omitted when DBMCP_PROFILE_ID is configured.",
                 schema(properties(
@@ -287,6 +307,17 @@ public final class McpJsonRpcServer {
         return new AbstractMap.SimpleImmutableEntry<>(name, property);
     }
 
+    private Map.Entry<String, ObjectNode> scalarArrayProperty(String name, String description) {
+        ObjectNode property = objectMapper.createObjectNode();
+        property.put("type", "array");
+        property.put("description", description);
+        ArrayNode oneOf = property.putObject("items").putArray("oneOf");
+        for (String type : List.of("string", "number", "boolean", "null")) {
+            oneOf.addObject().put("type", type);
+        }
+        return new AbstractMap.SimpleImmutableEntry<>(name, property);
+    }
+
     private JsonNode callTool(JsonNode params) throws Exception {
         String name = params.path("name").asText("");
         JsonNode arguments = params.path("arguments");
@@ -301,6 +332,8 @@ public final class McpJsonRpcServer {
             case "load_tables" -> textItem.put("text", toPrettyJson(loadTables(arguments)));
             case "load_columns" -> textItem.put("text", toPrettyJson(loadColumns(arguments)));
             case "preview_data" -> textItem.put("text", toPrettyJson(previewData(arguments)));
+            case "validate_query_sql" -> textItem.put("text", toPrettyJson(validateQuerySql(arguments)));
+            case "execute_query_sql" -> textItem.put("text", toPrettyJson(executeQuerySql(arguments)));
             case "validate_change_sql" -> textItem.put("text", toPrettyJson(validateChangeSql(arguments)));
             case "execute_change_sql" -> textItem.put("text", toPrettyJson(executeChangeSql(arguments)));
             case "export_mcp_config" -> textItem.put("text", toPrettyJson(exportConfig(arguments)));
@@ -416,6 +449,130 @@ public final class McpJsonRpcServer {
             rows.addPOJO(row);
         }
         return result;
+    }
+
+    private JsonNode validateQuerySql(JsonNode arguments) throws Exception {
+        ConnectionDraft draft = loadDraft(arguments);
+        String sql = requiredText(arguments, "sql");
+        SqlQueryAnalysis analysis = context.queryService().analyze(sql);
+        QueryPermissionState permissions = loadQueryPermissionState(draft.id());
+        boolean supported = draft.dbType().isRelational() && analysis.supported();
+        boolean allowed = supported && permissions.globalQueryEnabled() && permissions.profileQueryEnabled();
+
+        ObjectNode result = objectMapper.createObjectNode();
+        result.put("profileId", draft.id() == null ? -1L : draft.id());
+        result.put("dbType", draft.dbType().name());
+        result.put("supported", supported);
+        result.put("readOnly", analysis.readOnly());
+        result.put("statementType", nullToEmpty(analysis.statementType()));
+        result.put("statementHash", nullToEmpty(analysis.statementHash()));
+        result.put("riskLevel", analysis.riskLevel().name());
+        result.put("globalQueryEnabled", permissions.globalQueryEnabled());
+        result.put("profileQueryEnabled", permissions.profileQueryEnabled());
+        result.put("allowed", allowed);
+        QueryLimits limits = permissions.settings().mcpQueryLimits();
+        result.put("maxRows", limits.maxRows());
+        result.put("timeoutSeconds", limits.timeoutSeconds());
+        result.put("maxResultBytes", limits.maxResultBytes());
+        result.put("message", buildQueryValidationMessage(draft, analysis, permissions, supported, allowed));
+        return result;
+    }
+
+    private JsonNode executeQuerySql(JsonNode arguments) throws Exception {
+        ConnectionDraft draft = loadDraft(arguments);
+        String sql = requiredText(arguments, "sql");
+        SqlQueryAnalysis analysis = context.queryService().analyze(sql);
+        QueryPermissionState permissions = loadQueryPermissionState(draft.id());
+
+        if (!draft.dbType().isRelational()) {
+            throw new IllegalArgumentException("当前连接类型暂不支持只读 SQL 查询。");
+        }
+        if (!analysis.supported()) {
+            throw new IllegalArgumentException(analysis.message());
+        }
+        if (!permissions.globalQueryEnabled()) {
+            throw new IllegalArgumentException("桌面端全局 MCP 查询开关未开启，无法执行只读 SQL。");
+        }
+        if (!permissions.profileQueryEnabled()) {
+            throw new IllegalArgumentException("当前连接的 MCP 查询开关未开启，无法执行只读 SQL。");
+        }
+
+        int requestedLimit = optionalInt(arguments, "limit");
+        int requestedTimeoutSeconds = optionalInt(arguments, "timeoutSeconds");
+        QueryLimits configuredLimits = permissions.settings().mcpQueryLimits();
+        QueryLimits effectiveLimits = new QueryLimits(
+                configuredLimits.effectiveRows(requestedLimit),
+                configuredLimits.effectiveTimeoutSeconds(requestedTimeoutSeconds),
+                configuredLimits.effectiveResultBytes()
+        );
+        QueryResult queryResult = context.queryService().execute(
+                draft,
+                analysis,
+                parseQueryParameters(arguments),
+                effectiveLimits,
+                context.sensitiveColumnSettings(),
+                draft.id() != null && context.repository().loadAutoSensitiveMaskEnabled(draft.id())
+        );
+
+        ObjectNode result = objectMapper.createObjectNode();
+        result.put("profileId", draft.id() == null ? -1L : draft.id());
+        result.put("dbType", draft.dbType().name());
+        result.put("statementType", nullToEmpty(analysis.statementType()));
+        result.put("statementHash", nullToEmpty(analysis.statementHash()));
+        result.put("limit", effectiveLimits.maxRows());
+        result.put("timeoutSeconds", effectiveLimits.timeoutSeconds());
+        result.put("maxResultBytes", effectiveLimits.maxResultBytes());
+        result.put("rowCount", queryResult.rows().size());
+        result.put("truncated", queryResult.truncated());
+        result.put("truncationReason", nullToEmpty(queryResult.truncationReason()));
+        result.put("durationMillis", queryResult.durationMillis());
+        result.put("resultBytes", queryResult.resultBytes());
+        ArrayNode columns = result.putArray("columns");
+        for (QueryColumn column : queryResult.columns()) {
+            ObjectNode item = columns.addObject();
+            item.put("label", nullToEmpty(column.label()));
+            item.put("dataType", nullToEmpty(column.dataType()));
+            item.put("sourceCatalog", nullToEmpty(column.sourceCatalog()));
+            item.put("sourceSchema", nullToEmpty(column.sourceSchema()));
+            item.put("sourceTable", nullToEmpty(column.sourceTable()));
+            item.put("sourceColumn", nullToEmpty(column.sourceColumn()));
+            item.put("sourceTraceable", column.sourceTraceable());
+            item.put("masked", column.masked());
+            item.put("maskReason", nullToEmpty(column.maskReason()));
+        }
+        ArrayNode rows = result.putArray("rows");
+        for (Map<String, Object> row : queryResult.rows()) {
+            rows.addPOJO(row);
+        }
+        result.put("message", queryResult.truncated()
+                ? "查询成功，但结果已按安全限制截断。"
+                : "查询成功，返回结果已按当前脱敏规则处理。");
+        return result;
+    }
+
+    private List<Object> parseQueryParameters(JsonNode arguments) {
+        JsonNode parameters = arguments.get("parameters");
+        if (parameters == null || parameters.isNull()) {
+            return List.of();
+        }
+        if (!parameters.isArray()) {
+            throw new IllegalArgumentException("parameters 必须是 JSON 数组。");
+        }
+        List<Object> values = new ArrayList<>();
+        for (JsonNode parameter : parameters) {
+            if (parameter == null || parameter.isNull()) {
+                values.add(null);
+            } else if (parameter.isTextual()) {
+                values.add(parameter.textValue());
+            } else if (parameter.isBoolean()) {
+                values.add(parameter.booleanValue());
+            } else if (parameter.isNumber()) {
+                values.add(parameter.numberValue());
+            } else {
+                throw new IllegalArgumentException("查询参数只支持字符串、数字、布尔值或 null。");
+            }
+        }
+        return values;
     }
 
     private JsonNode exportConfig(JsonNode arguments) throws Exception {
@@ -675,10 +832,42 @@ public final class McpJsonRpcServer {
         return analysis.message() + " 当前权限已就绪。";
     }
 
+    private String buildQueryValidationMessage(ConnectionDraft draft,
+                                               SqlQueryAnalysis analysis,
+                                               QueryPermissionState permissions,
+                                               boolean supported,
+                                               boolean allowed) {
+        if (!draft.dbType().isRelational()) {
+            return "当前连接类型为 " + draft.dbType().displayName() + "，MCP 只读 SQL 一期仅支持关系型数据库。";
+        }
+        if (!analysis.supported()) {
+            return analysis.message();
+        }
+        if (!permissions.globalQueryEnabled() && !permissions.profileQueryEnabled()) {
+            return analysis.message() + " 但全局查询和当前连接查询开关都未开启。";
+        }
+        if (!permissions.globalQueryEnabled()) {
+            return analysis.message() + " 但桌面端全局 MCP 查询开关尚未开启。";
+        }
+        if (!permissions.profileQueryEnabled()) {
+            return analysis.message() + " 但当前连接的 MCP 查询开关尚未开启。";
+        }
+        if (!supported || !allowed) {
+            return analysis.message();
+        }
+        return analysis.message() + " 当前权限已就绪。";
+    }
+
     private WritePermissionState loadWritePermissionState(Long profileId) throws Exception {
         AppSettings currentSettings = context.repository().loadAppSettings(context.paths().defaultMavenCommand());
         boolean profileWriteEnabled = profileId != null && context.repository().loadMcpWriteEnabled(profileId);
         return new WritePermissionState(currentSettings.mcpWriteEnabled(), profileWriteEnabled);
+    }
+
+    private QueryPermissionState loadQueryPermissionState(Long profileId) throws Exception {
+        AppSettings currentSettings = context.repository().loadAppSettings(context.paths().defaultMavenCommand());
+        boolean profileQueryEnabled = profileId != null && context.repository().loadMcpQueryEnabled(profileId);
+        return new QueryPermissionState(currentSettings, currentSettings.mcpQueryEnabled(), profileQueryEnabled);
     }
 
     private String safeMessage(Exception ex) {
@@ -760,6 +949,11 @@ public final class McpJsonRpcServer {
     }
 
     private record WritePermissionState(boolean globalWriteEnabled, boolean profileWriteEnabled) {
+    }
+
+    private record QueryPermissionState(AppSettings settings,
+                                        boolean globalQueryEnabled,
+                                        boolean profileQueryEnabled) {
     }
 
 }

@@ -34,8 +34,8 @@ Before implementing a task:
 
 ## Active Objective
 
-- Goal: Stabilize `dbmcp` as an eight-engine desktop + MCP tool across relational and non-relational backends, while keeping the desktop shell and MCP export flow release-ready.
+- Goal: Stabilize `dbmcp` as an eight-engine desktop + MCP tool across relational and non-relational backends, while making the MCP surface useful for AI-generated, bounded, masked read-only SQL.
 - Constraints: Use Java 21, keep the UI Chinese-first, preserve the existing MCP tool contract, and map MongoDB/Redis into that contract without adding a second MCP surface.
-- Acceptance criteria: Users can create a connection profile for the supported engines, browse objects, configure masking rules, preview masked data, export usable MCP config, and start a local MCP stdio server from the same codebase.
+- Acceptance criteria: Users can create a connection profile for the supported engines, browse objects, configure masking rules, preview masked data, enable independent bounded relational SQL query access for MCP, export usable MCP config, and start a local MCP stdio server from the same codebase.
 - Files most likely to change: `pom.xml`, `README.md`, `src/main/java/**`, `src/main/resources/**`, `src/test/java/**`, long-horizon memory files.
 - Validation plan: `mvn -q -DskipTests compile`, `mvn -q test`, a local MCP handshake smoke test, and manual `javafx:run` when GUI verification matters.

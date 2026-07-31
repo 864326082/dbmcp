@@ -12,6 +12,7 @@ import cn.dbmcp.core.model.MaskMode;
 import cn.dbmcp.core.model.MaskRule;
 import cn.dbmcp.core.model.MaskScopeType;
 import cn.dbmcp.core.model.MaskTemplate;
+import cn.dbmcp.core.model.QueryLimits;
 import cn.dbmcp.core.model.RuleOrigin;
 import cn.dbmcp.core.model.SchemaMetadata;
 import cn.dbmcp.core.model.SensitiveType;
@@ -154,9 +155,13 @@ final class NavicatWorkspaceWindow {
         MenuItem mcpHelp = new MenuItem("MCP 使用说明");
         mcpHelp.setOnAction(event -> showMcpHelp());
 
+        MenuItem mcpQuerySettings = new MenuItem("MCP 查询安全设置");
+        mcpQuerySettings.setId("mcp-query-settings-menu-item");
+        mcpQuerySettings.setOnAction(event -> openMcpQuerySettingsDialog());
+
         MenuBar menuBar = new MenuBar(
                 new Menu("文件", null, newConnection, editConnection, refresh, exit),
-                new Menu("工具", null, sensitiveKeywords, mcpHelp)
+                new Menu("工具", null, sensitiveKeywords, mcpQuerySettings, mcpHelp)
         );
         menuBar.getStyleClass().add("main-menu-bar");
         return menuBar;
@@ -560,6 +565,76 @@ final class NavicatWorkspaceWindow {
         dialog.show();
     }
 
+    private void openMcpQuerySettingsDialog() {
+        javafx.scene.control.Dialog<ButtonType> dialog = new javafx.scene.control.Dialog<>();
+        dialog.initOwner(stage);
+        dialog.setTitle("MCP 查询安全设置");
+        dialog.setHeaderText("为 AI 只读 SQL 查询设置全局资源上限。每次 MCP 调用仍可请求更小的限制。");
+
+        ButtonType saveButtonType = new ButtonType("保存", ButtonBar.ButtonData.OK_DONE);
+        ButtonType cancelButtonType = new ButtonType("取消", ButtonBar.ButtonData.CANCEL_CLOSE);
+        dialog.getDialogPane().getButtonTypes().setAll(saveButtonType, cancelButtonType);
+        dialog.getDialogPane().setId("mcp-query-settings-dialog");
+
+        QueryLimits currentLimits = context.settings().mcpQueryLimits();
+        TextField maxRowsField = new TextField(String.valueOf(currentLimits.maxRows()));
+        maxRowsField.setId("mcp-query-max-rows-field");
+        TextField timeoutField = new TextField(String.valueOf(currentLimits.timeoutSeconds()));
+        timeoutField.setId("mcp-query-timeout-field");
+        TextField maxResultMiBField = new TextField(String.valueOf(Math.max(1L, currentLimits.maxResultBytes() / (1024L * 1024L))));
+        maxResultMiBField.setId("mcp-query-max-result-mib-field");
+
+        GridPane form = new GridPane();
+        form.setHgap(10);
+        form.setVgap(10);
+        form.setPadding(new Insets(8));
+        form.add(new Label("最大返回行数（1-" + QueryLimits.HARD_MAX_ROWS + "）"), 0, 0);
+        form.add(maxRowsField, 1, 0);
+        form.add(new Label("单次超时秒数（1-" + QueryLimits.HARD_MAX_TIMEOUT_SECONDS + "）"), 0, 1);
+        form.add(timeoutField, 1, 1);
+        form.add(new Label("最大结果大小 MiB（1-" + (QueryLimits.HARD_MAX_RESULT_BYTES / (1024L * 1024L)) + "）"), 0, 2);
+        form.add(maxResultMiBField, 1, 2);
+        form.add(wrapLabel("只读查询仍要求数据库账号具备最小只读权限；应用开关不是数据库权限替代品。"), 0, 3, 2, 1);
+        dialog.getDialogPane().setContent(form);
+
+        Button saveButton = (Button) dialog.getDialogPane().lookupButton(saveButtonType);
+        saveButton.setId("save-mcp-query-settings-button");
+        Button cancelButton = (Button) dialog.getDialogPane().lookupButton(cancelButtonType);
+        cancelButton.setId("cancel-mcp-query-settings-button");
+        saveButton.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+            event.consume();
+            try {
+                int maxRows = Integer.parseInt(maxRowsField.getText().trim());
+                int timeoutSeconds = Integer.parseInt(timeoutField.getText().trim());
+                long maxResultMiB = Long.parseLong(maxResultMiBField.getText().trim());
+                if (maxRows < 1 || maxRows > QueryLimits.HARD_MAX_ROWS) {
+                    throw new IllegalArgumentException("最大返回行数必须在 1 到 " + QueryLimits.HARD_MAX_ROWS + " 之间。");
+                }
+                if (timeoutSeconds < 1 || timeoutSeconds > QueryLimits.HARD_MAX_TIMEOUT_SECONDS) {
+                    throw new IllegalArgumentException("超时秒数必须在 1 到 " + QueryLimits.HARD_MAX_TIMEOUT_SECONDS + " 之间。");
+                }
+                long hardResultMiB = QueryLimits.HARD_MAX_RESULT_BYTES / (1024L * 1024L);
+                if (maxResultMiB < 1 || maxResultMiB > hardResultMiB) {
+                    throw new IllegalArgumentException("最大结果大小必须在 1 到 " + hardResultMiB + " MiB 之间。");
+                }
+                QueryLimits limits = new QueryLimits(maxRows, timeoutSeconds, maxResultMiB * 1024L * 1024L);
+                runAsync("正在保存 MCP 查询安全设置...", () -> {
+                    context.updateSettings(context.settings().withMcpQueryLimits(limits));
+                    return limits;
+                }, ignored -> {
+                    dialog.close();
+                    if (selectedProfile != null) {
+                        renderConnectionInfo(selectedProfile);
+                    }
+                    statusLabel.setText("已更新 MCP 查询安全限制。");
+                }, error -> showError(dialog.getOwner(), "保存 MCP 查询安全设置失败", error));
+            } catch (Exception ex) {
+                showWarning(dialog.getOwner(), "保存失败", ex.getMessage());
+            }
+        });
+        dialog.showAndWait();
+    }
+
     private void openSensitiveKeywordDialog() {
         javafx.scene.control.Dialog<ButtonType> dialog = new javafx.scene.control.Dialog<>();
         dialog.initOwner(stage);
@@ -666,12 +741,12 @@ final class NavicatWorkspaceWindow {
 
     private void showMcpHelp() {
         showInfo("MCP 使用说明", """
-                1. 先在左侧选择一个连接，在右侧 “MCP 写入授权” 中决定是否开启全局与当前连接写入。
-                2. 在右侧 “MCP 导出” 区域选择目标 IDE，生成并复制导出配置。
-                3. IDE 会按导出的 stdio 配置拉起本地 dbmcp MCP server；导出配置本身不会授予写权限。
+                1. 先在左侧选择一个连接，在右侧 “MCP 查询授权” 和 “MCP 写入授权” 中分别管理只读查询与变更权限。
+                2. 只读查询使用 validate_query_sql -> execute_query_sql；仅允许 SELECT / WITH，结果会受行数、超时、大小和脱敏限制。
+                3. 在右侧 “MCP 导出” 区域选择目标 IDE，生成并复制导出配置；导出配置本身不会授予查询或写入权限。
                 4. 涉及变更 SQL 时，先调用 validate_change_sql，向用户解释风险；DDL 只有在用户明确确认后，才能以 confirmed=true 调用 execute_change_sql。
 
-                这个产品不做常驻后台 daemon 管理，MCP server 由 IDE 按需启动，写入权限默认关闭。""");
+                这个产品不做常驻后台 daemon 管理，MCP server 由 IDE 按需启动，查询和写入权限默认关闭。""");
     }
 
     private void renderObjectCards() {
@@ -745,9 +820,11 @@ final class NavicatWorkspaceWindow {
 
         boolean autoSensitiveMaskEnabled = false;
         boolean profileMcpWriteEnabled = false;
+        boolean profileMcpQueryEnabled = false;
         try {
             autoSensitiveMaskEnabled = context.repository().loadAutoSensitiveMaskEnabled(profile.id());
             profileMcpWriteEnabled = context.repository().loadMcpWriteEnabled(profile.id());
+            profileMcpQueryEnabled = context.repository().loadMcpQueryEnabled(profile.id());
         } catch (Exception ex) {
             showError("读取连接设置失败", ex);
         }
@@ -782,7 +859,32 @@ final class NavicatWorkspaceWindow {
         autoMaskSection.getChildren().set(autoMaskSection.getChildren().size() - 1, autoMaskHint);
 
         boolean globalMcpWriteEnabled = context.settings().mcpWriteEnabled();
+        boolean globalMcpQueryEnabled = context.settings().mcpQueryEnabled();
         boolean relationalProfile = profile.dbType().isRelational();
+        QueryLimits queryLimits = context.settings().mcpQueryLimits();
+
+        CheckBox globalMcpQueryBox = new CheckBox("允许 MCP 查询（全局）");
+        globalMcpQueryBox.setId("global-mcp-query-checkbox");
+        globalMcpQueryBox.setSelected(globalMcpQueryEnabled);
+        globalMcpQueryBox.setOnAction(event -> updateGlobalMcpQueryEnabled(globalMcpQueryBox.isSelected()));
+
+        CheckBox profileMcpQueryBox = new CheckBox("允许当前连接被 MCP 查询");
+        profileMcpQueryBox.setId("profile-mcp-query-checkbox");
+        profileMcpQueryBox.setSelected(profileMcpQueryEnabled);
+        profileMcpQueryBox.setDisable(!relationalProfile);
+        profileMcpQueryBox.setOnAction(event -> updateProfileMcpQueryEnabled(profile, profileMcpQueryBox.isSelected()));
+
+        VBox mcpQuerySection = new VBox(8,
+                sectionTitle("MCP 查询授权"),
+                globalMcpQueryBox,
+                profileMcpQueryBox,
+                wrapLabel(buildMcpQueryStatusText(profile.dbType(), globalMcpQueryEnabled, profileMcpQueryEnabled, queryLimits)),
+                wrapLabel("默认关闭。只允许单条 SELECT / WITH；结果会按最大行数、超时、大小和现有脱敏规则处理。可在“工具 -> MCP 查询安全设置”中调整全局限制。")
+        );
+        mcpQuerySection.getStyleClass().add("info-compact-section");
+        if (!relationalProfile) {
+            mcpQuerySection.getChildren().add(wrapLabel("当前连接是 " + profile.dbType().displayName() + "，一期 MCP 查询仍保持不可用。"));
+        }
 
         CheckBox globalMcpWriteBox = new CheckBox("允许 MCP 写入（全局）");
         globalMcpWriteBox.setId("global-mcp-write-checkbox");
@@ -859,6 +961,8 @@ final class NavicatWorkspaceWindow {
                 summarySection,
                 new Separator(),
                 autoMaskSection,
+                new Separator(),
+                mcpQuerySection,
                 new Separator(),
                 mcpWriteSection,
                 new Separator(),
@@ -1385,6 +1489,23 @@ final class NavicatWorkspaceWindow {
         });
     }
 
+    private void updateGlobalMcpQueryEnabled(boolean enabled) {
+        runAsync("正在更新 MCP 全局查询开关...", () -> {
+            context.updateSettings(context.settings().withMcpQueryEnabled(enabled));
+            return enabled;
+        }, ignored -> {
+            if (selectedProfile != null) {
+                renderConnectionInfo(selectedProfile);
+            }
+            statusLabel.setText(enabled ? "已开启 MCP 全局查询。" : "已关闭 MCP 全局查询。");
+        }, error -> {
+            if (selectedProfile != null) {
+                renderConnectionInfo(selectedProfile);
+            }
+            showError("更新 MCP 全局查询开关失败", error);
+        });
+    }
+
     private void updateProfileMcpWriteEnabled(ConnectionProfile profile, boolean enabled) {
         runAsync("正在更新当前连接的 MCP 写入开关...", () -> {
             context.repository().saveMcpWriteEnabled(profile.id(), enabled);
@@ -1395,6 +1516,19 @@ final class NavicatWorkspaceWindow {
         }, error -> {
             renderConnectionInfo(profile);
             showError("更新当前连接的 MCP 写入授权失败", error);
+        });
+    }
+
+    private void updateProfileMcpQueryEnabled(ConnectionProfile profile, boolean enabled) {
+        runAsync("正在更新当前连接的 MCP 查询开关...", () -> {
+            context.repository().saveMcpQueryEnabled(profile.id(), enabled);
+            return enabled;
+        }, ignored -> {
+            renderConnectionInfo(profile);
+            statusLabel.setText(enabled ? "已允许当前连接被 MCP 查询。" : "已关闭当前连接的 MCP 查询授权。");
+        }, error -> {
+            renderConnectionInfo(profile);
+            showError("更新当前连接的 MCP 查询授权失败", error);
         });
     }
 
@@ -1412,6 +1546,30 @@ final class NavicatWorkspaceWindow {
             return "当前未生效：当前连接的 MCP 写入开关仍为关闭状态。";
         }
         return "当前生效：MCP 可执行变更 SQL；DDL 仍需先校验、向用户说明，再以 confirmed=true 执行。";
+    }
+
+    private String buildMcpQueryStatusText(DbType dbType,
+                                           boolean globalEnabled,
+                                           boolean profileEnabled,
+                                           QueryLimits limits) {
+        if (!dbType.isRelational()) {
+            return "当前连接类型为 " + dbType.displayName() + "，一期 MCP 只读 SQL 仅支持关系型数据库。";
+        }
+        String limitText = "当前限制：" + limits.maxRows() + " 行、" + limits.timeoutSeconds() + " 秒、" + formatMiB(limits.maxResultBytes()) + " MiB。";
+        if (!globalEnabled && !profileEnabled) {
+            return "当前未生效：全局查询和当前连接查询都处于关闭状态。" + limitText;
+        }
+        if (!globalEnabled) {
+            return "当前未生效：桌面端全局 MCP 查询开关仍为关闭状态。" + limitText;
+        }
+        if (!profileEnabled) {
+            return "当前未生效：当前连接的 MCP 查询开关仍为关闭状态。" + limitText;
+        }
+        return "当前生效：AI 可调用只读 SQL 查询工具。" + limitText;
+    }
+
+    private long formatMiB(long bytes) {
+        return Math.max(1L, bytes / (1024L * 1024L));
     }
 
     private void renderExportPreview(ConnectionProfile profile,

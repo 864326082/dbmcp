@@ -8,7 +8,9 @@ import cn.dbmcp.core.model.MaskMode;
 import cn.dbmcp.core.model.MaskRule;
 import cn.dbmcp.core.model.MaskScopeType;
 import cn.dbmcp.core.model.MaskTemplate;
+import cn.dbmcp.core.model.McpQueryAudit;
 import cn.dbmcp.core.model.McpWriteAudit;
+import cn.dbmcp.core.model.QueryLimits;
 import cn.dbmcp.core.model.SensitiveType;
 import cn.dbmcp.core.model.SqlStatementClass;
 import cn.dbmcp.core.service.CryptoService;
@@ -132,6 +134,17 @@ class SQLiteProfileRepositoryTest {
     }
 
     @Test
+    void saveMcpQueryEnabledCanBeReadBack() throws Exception {
+        long profileId = repository.saveConnection(sampleDraft(null, "demo-mcp-query", "secret"));
+
+        assertFalse(repository.loadMcpQueryEnabled(profileId));
+
+        repository.saveMcpQueryEnabled(profileId, true);
+
+        assertTrue(repository.loadMcpQueryEnabled(profileId));
+    }
+
+    @Test
     void deleteConnectionAlsoDeletesMcpWriteConfig() throws Exception {
         long profileId = repository.saveConnection(sampleDraft(null, "demo-mcp-write-cascade", "secret"));
         repository.saveMcpWriteEnabled(profileId, true);
@@ -242,6 +255,27 @@ class SQLiteProfileRepositoryTest {
     }
 
     @Test
+    void saveAppSettingsRoundTripsMcpQueryLimits() throws Exception {
+        AppSettings settings = new AppSettings(
+                "mvn",
+                50,
+                123L,
+                true,
+                true,
+                true,
+                500,
+                20,
+                2L * 1024 * 1024
+        );
+        repository.saveAppSettings(settings);
+
+        AppSettings loaded = repository.loadAppSettings("fallback");
+
+        assertTrue(loaded.mcpQueryEnabled());
+        assertEquals(new QueryLimits(500, 20, 2L * 1024 * 1024), loaded.mcpQueryLimits());
+    }
+
+    @Test
     void saveMcpWriteAuditStoresOnlyMetadata() throws Exception {
         long profileId = repository.saveConnection(sampleDraft(null, "demo-audit", "secret"));
 
@@ -289,6 +323,56 @@ class SQLiteProfileRepositoryTest {
                 assertEquals(0, resultSet.getInt("success"));
                 assertEquals(1, resultSet.getInt("confirmed_by_client"));
                 assertEquals("syntax error", resultSet.getString("error_message"));
+            }
+        }
+    }
+
+    @Test
+    void saveMcpQueryAuditStoresOnlyMetadata() throws Exception {
+        long profileId = repository.saveConnection(sampleDraft(null, "demo-query-audit", "secret"));
+
+        long auditId = repository.saveMcpQueryAudit(new McpQueryAudit(
+                null,
+                profileId,
+                DbType.MYSQL,
+                "SELECT",
+                "query-hash",
+                true,
+                3,
+                false,
+                12L,
+                null
+        ));
+
+        assertTrue(auditId > 0);
+        assertEquals(List.of(
+                        "id",
+                        "profile_id",
+                        "db_type",
+                        "statement_type",
+                        "statement_hash",
+                        "success",
+                        "row_count",
+                        "truncated",
+                        "duration_ms",
+                        "error_message",
+                        "created_at"
+                ), queryAuditTableColumns());
+
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + databaseFile.toAbsolutePath());
+             PreparedStatement statement = connection.prepareStatement("""
+                     SELECT statement_hash, success, row_count, duration_ms, error_message
+                     FROM mcp_query_audit
+                     WHERE id = ?
+                     """)) {
+            statement.setLong(1, auditId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                assertTrue(resultSet.next());
+                assertEquals("query-hash", resultSet.getString("statement_hash"));
+                assertEquals(1, resultSet.getInt("success"));
+                assertEquals(3, resultSet.getInt("row_count"));
+                assertEquals(12L, resultSet.getLong("duration_ms"));
+                assertNull(resultSet.getString("error_message"));
             }
         }
     }
@@ -398,6 +482,18 @@ class SQLiteProfileRepositoryTest {
     private List<String> auditTableColumns() throws Exception {
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + databaseFile.toAbsolutePath());
              PreparedStatement statement = connection.prepareStatement("PRAGMA table_info(mcp_write_audit)");
+             ResultSet resultSet = statement.executeQuery()) {
+            List<String> columns = new java.util.ArrayList<>();
+            while (resultSet.next()) {
+                columns.add(resultSet.getString("name"));
+            }
+            return columns;
+        }
+    }
+
+    private List<String> queryAuditTableColumns() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + databaseFile.toAbsolutePath());
+             PreparedStatement statement = connection.prepareStatement("PRAGMA table_info(mcp_query_audit)");
              ResultSet resultSet = statement.executeQuery()) {
             List<String> columns = new java.util.ArrayList<>();
             while (resultSet.next()) {

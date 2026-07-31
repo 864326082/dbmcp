@@ -37,6 +37,8 @@ class ExportServiceTest {
         assertTrue(server.path("args").isArray());
         assertTrue(server.path("args").toString().contains("exec:java"));
         assertEquals("jsonl", server.path("env").path("DBMCP_STDIO_OUTPUT_MODE").asText());
+        assertTrue(config.usageHint().contains("只读 SELECT / WITH"));
+        assertTrue(config.usageHint().contains("不会授予查询或写入权限"));
     }
 
     @Test

@@ -52,6 +52,8 @@ class McpJsonRpcServerTest {
             JsonNode loadSchemas = findTool(tools, "load_schemas");
             JsonNode loadColumns = findTool(tools, "load_columns");
             JsonNode previewData = findTool(tools, "preview_data");
+            JsonNode validateQuerySql = findTool(tools, "validate_query_sql");
+            JsonNode executeQuerySql = findTool(tools, "execute_query_sql");
             JsonNode validateChangeSql = findTool(tools, "validate_change_sql");
             JsonNode executeChangeSql = findTool(tools, "execute_change_sql");
             JsonNode exportConfig = findTool(tools, "export_mcp_config");
@@ -59,9 +61,83 @@ class McpJsonRpcServerTest {
             assertFalse(loadSchemas.path("inputSchema").has("required"));
             assertEquals(List.of("tableName"), requiredFields(loadColumns.path("inputSchema")));
             assertEquals(List.of("tableName"), requiredFields(previewData.path("inputSchema")));
+            assertEquals(List.of("sql"), requiredFields(validateQuerySql.path("inputSchema")));
+            assertEquals(List.of("sql"), requiredFields(executeQuerySql.path("inputSchema")));
             assertEquals(List.of("sql"), requiredFields(validateChangeSql.path("inputSchema")));
             assertEquals(List.of("sql"), requiredFields(executeChangeSql.path("inputSchema")));
             assertFalse(exportConfig.path("inputSchema").has("required"));
+        });
+    }
+
+    @Test
+    void queryValidationReportsIndependentPermissionStateWithoutConnecting() throws Exception {
+        withTestContext(context -> {
+            long profileId = context.repository().saveConnection(new ConnectionDraft(
+                    null,
+                    "demo-query-off",
+                    DbType.MYSQL,
+                    "127.0.0.1",
+                    3306,
+                    "appdb",
+                    "appdb",
+                    "dbmcp",
+                    "secret-password",
+                    null,
+                    true
+            ));
+
+            List<JsonNode> responses = runServer(context,
+                    """
+                    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"validate_query_sql","arguments":{"profileId":%d,"sql":"SELECT id, email FROM users WHERE id = ?"}}}
+                    """.formatted(profileId),
+                    """
+                    {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute_query_sql","arguments":{"profileId":%d,"sql":"SELECT id FROM users"}}}
+                    """.formatted(profileId),
+                    """
+                    {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
+                    """
+            );
+
+            JsonNode validation = parseToolTextPayload(responses.get(0));
+            assertTrue(validation.path("supported").asBoolean());
+            assertFalse(validation.path("allowed").asBoolean());
+            assertFalse(validation.path("globalQueryEnabled").asBoolean());
+            assertFalse(validation.path("profileQueryEnabled").asBoolean());
+            assertTrue(validation.path("message").asText().contains("查询"));
+            assertTrue(errorMessage(responses.get(1)).contains("查询"));
+        });
+    }
+
+    @Test
+    void queryValidationRejectsNonRelationalProfiles() throws Exception {
+        withTestContext(context -> {
+            long profileId = context.repository().saveConnection(new ConnectionDraft(
+                    null,
+                    "demo-query-redis",
+                    DbType.REDIS,
+                    "127.0.0.1",
+                    6379,
+                    "0",
+                    null,
+                    "",
+                    "secret-password",
+                    null,
+                    true
+            ));
+
+            List<JsonNode> responses = runServer(context,
+                    """
+                    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"validate_query_sql","arguments":{"profileId":%d,"sql":"SELECT 1"}}}
+                    """.formatted(profileId),
+                    """
+                    {"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}
+                    """
+            );
+
+            JsonNode validation = parseToolTextPayload(responses.get(0));
+            assertFalse(validation.path("supported").asBoolean());
+            assertFalse(validation.path("allowed").asBoolean());
+            assertEquals("REDIS", validation.path("dbType").asText());
         });
     }
 

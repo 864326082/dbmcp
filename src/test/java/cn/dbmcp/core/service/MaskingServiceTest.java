@@ -7,6 +7,8 @@ import cn.dbmcp.core.model.MaskRule;
 import cn.dbmcp.core.model.MaskScopeType;
 import cn.dbmcp.core.model.MaskTemplate;
 import cn.dbmcp.core.model.PreviewData;
+import cn.dbmcp.core.model.QueryColumn;
+import cn.dbmcp.core.model.QueryResult;
 import cn.dbmcp.core.model.RuleOrigin;
 import cn.dbmcp.core.model.SensitiveType;
 import cn.dbmcp.core.model.TableMaskColumnState;
@@ -25,11 +27,76 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MaskingServiceTest {
     private final MaskingService maskingService = new MaskingService();
     private final MaskRuleResolver resolver = new MaskRuleResolver();
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void queryMaskingUsesSourceColumnForAliasesAndHidesUntraceableExpressions() {
+        QueryResult raw = new QueryResult(
+                List.of(
+                        new QueryColumn("mobile", "VARCHAR", "crm", "dbo", "users", "phone", true, false, null),
+                        new QueryColumn("email_alias", "VARCHAR", "crm", "dbo", "users", "email", true, false, null),
+                        new QueryColumn("computed", "VARCHAR", "", "", "", "", false, false, null)
+                ),
+                List.of(Map.of(
+                        "mobile", "13800006124",
+                        "email_alias", "8573217@example.com",
+                        "computed", "phone=13800006124"
+                )),
+                false,
+                "",
+                4L,
+                64L
+        );
+
+        QueryResult masked = maskingService.applyQueryMasking(
+                raw,
+                List.of(),
+                "crm",
+                SensitiveColumnSettings.defaults(),
+                true
+        );
+
+        assertEquals(List.of("mobile", "email_alias", "computed"), masked.columns().stream().map(QueryColumn::label).toList());
+        assertEquals("138****6124", masked.rows().getFirst().get("mobile"));
+        assertEquals("85****7@e******.com", masked.rows().getFirst().get("email_alias"));
+        assertEquals(MaskingService.UNTRACEABLE_QUERY_VALUE, masked.rows().getFirst().get("computed"));
+        assertTrue(masked.columns().get(0).masked());
+        assertTrue(masked.columns().get(2).masked());
+    }
+
+    @Test
+    void queryMaskingKeepsManualRulePriorityAndDropsDeniedSourceColumn() {
+        QueryResult raw = new QueryResult(
+                List.of(
+                        new QueryColumn("phone", "VARCHAR", "crm", "dbo", "users", "phone", true, false, null),
+                        new QueryColumn("note", "VARCHAR", "crm", "dbo", "users", "note", true, false, null)
+                ),
+                List.of(Map.of("phone", "13800006124", "note", "keep")),
+                false,
+                "",
+                1L,
+                20L
+        );
+
+        QueryResult masked = maskingService.applyQueryMasking(
+                raw,
+                List.of(
+                        new MaskRule(1L, 1L, MaskScopeType.COLUMN, "crm", "dbo", "users", "phone", true, MaskMode.MASK_FIXED, "manual", null, null),
+                        new MaskRule(2L, 1L, MaskScopeType.COLUMN, "crm", "dbo", "users", "note", false, MaskMode.DENY, null, null, null)
+                ),
+                "crm",
+                SensitiveColumnSettings.defaults(),
+                true
+        );
+
+        assertEquals(List.of("phone"), masked.columns().stream().map(QueryColumn::label).toList());
+        assertEquals("manual", masked.rows().getFirst().get("phone"));
+    }
 
     @Test
     void maskingDefaultsToVisibleWhenNoRuleMatches() {

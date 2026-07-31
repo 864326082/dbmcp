@@ -11,6 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -61,14 +63,16 @@ class LocalLauncherSmokeTest {
         process.getOutputStream().flush();
         process.getOutputStream().close();
 
+        CompletableFuture<byte[]> stdoutFuture = readAsync(process.getInputStream());
+        CompletableFuture<byte[]> stderrFuture = readAsync(process.getErrorStream());
         boolean finished = process.waitFor(30, TimeUnit.SECONDS);
         assertTrue(finished, "launcher process did not exit in time");
         assertEquals(0, process.exitValue());
 
-        String stderr = new String(readAll(process.getErrorStream()), StandardCharsets.UTF_8);
+        String stderr = new String(stderrFuture.get(5, TimeUnit.SECONDS), StandardCharsets.UTF_8);
         assertEquals("", stderr);
 
-        List<JsonNode> responses = parseResponses(readAll(process.getInputStream()));
+        List<JsonNode> responses = parseResponses(stdoutFuture.get(5, TimeUnit.SECONDS));
         assertEquals(3, responses.size());
         assertEquals("2024-11-05", responses.get(0).path("result").path("protocolVersion").asText());
         assertTrue(responses.get(1).path("result").path("tools").isArray());
@@ -103,14 +107,16 @@ class LocalLauncherSmokeTest {
         process.getOutputStream().flush();
         process.getOutputStream().close();
 
+        CompletableFuture<byte[]> stdoutFuture = readAsync(process.getInputStream());
+        CompletableFuture<byte[]> stderrFuture = readAsync(process.getErrorStream());
         boolean finished = process.waitFor(30, TimeUnit.SECONDS);
         assertTrue(finished, "packaged launcher process did not exit in time");
         assertEquals(0, process.exitValue());
 
-        String stderr = new String(readAll(process.getErrorStream()), StandardCharsets.UTF_8);
+        String stderr = new String(stderrFuture.get(5, TimeUnit.SECONDS), StandardCharsets.UTF_8);
         assertEquals("", stderr);
 
-        List<JsonNode> responses = parseResponses(readAll(process.getInputStream()));
+        List<JsonNode> responses = parseResponses(stdoutFuture.get(5, TimeUnit.SECONDS));
         assertEquals(3, responses.size());
         assertEquals("2024-11-05", responses.get(0).path("result").path("protocolVersion").asText());
         assertTrue(responses.get(1).path("result").path("tools").isArray());
@@ -130,6 +136,16 @@ class LocalLauncherSmokeTest {
 
     private byte[] readAll(InputStream inputStream) throws Exception {
         return inputStream.readAllBytes();
+    }
+
+    private CompletableFuture<byte[]> readAsync(InputStream inputStream) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return readAll(inputStream);
+            } catch (Exception exception) {
+                throw new CompletionException(exception);
+            }
+        });
     }
 
     private List<JsonNode> parseResponses(byte[] bytes) throws Exception {

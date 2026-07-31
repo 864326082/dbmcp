@@ -19,6 +19,13 @@ public final class DatabaseAdapterFactory {
         adapters.put(DbType.REDIS, new RedisAdapter());
     }
 
+    public DatabaseAdapterFactory(Map<DbType, DatabaseAdapter> customAdapters) {
+        if (customAdapters == null || customAdapters.isEmpty()) {
+            throw new IllegalArgumentException("数据库适配器不能为空。");
+        }
+        adapters.putAll(customAdapters);
+    }
+
     public DatabaseAdapter get(DbType type) {
         DatabaseAdapter adapter = adapters.get(type);
         if (adapter == null) {

@@ -8,6 +8,7 @@
 - Navicat 式三栏对象浏览
 - SQL Server 按 `连接 -> 数据库 -> Schema -> 对象` 浏览，默认隐藏系统库/系统对象，可手动切换显示
 - 按连接配置脱敏规则与自动敏感列识别
+- 受控的 AI 只读 SQL 查询，查询结果沿用列级脱敏
 - 导出可直接用于 AI IDE 的本地 MCP 配置
 - 本地 stdio MCP server，供 IDE 按需拉起
 
@@ -107,6 +108,29 @@
 - Trae：JSON 形态，并附带 `DBMCP_STDIO_OUTPUT_MODE=jsonl`
 - Claude Code：`.mcp.json` 兼容形态，并显式带 `type: "stdio"`
 - Codex：`config.toml` 片段
+
+## MCP 只读 SQL 查询
+
+dbmcp 支持让 AI 自己生成并执行受控的关系型数据库查询 SQL。首期支持 SQL Server、Oracle、MySQL、达梦、PostgreSQL 和 KingbaseES；MongoDB / Redis 继续使用现有元数据和预览工具。
+
+新增工具：
+
+- `validate_query_sql`：校验单条只读 `SELECT` / `WITH` 查询，并返回权限与限制状态。
+- `execute_query_sql`：重新校验 SQL 和权限，绑定可选的 `?` 参数并返回脱敏结果。
+
+查询默认关闭，需要同时打开：
+
+- 桌面端全局开关 `允许 MCP 查询（全局）`
+- 当前连接开关 `允许当前连接被 MCP 查询`
+
+查询安全策略：
+
+- 拒绝 DML、DDL、事务/权限命令、锁定语句、`SELECT INTO` 和多语句脚本。
+- 默认最多返回 200 行、执行 10 秒、结果 1 MiB；硬上限分别为 1,000 行、30 秒、5 MiB。
+- 可在“工具 -> MCP 查询安全设置”中调整全局上限，单次工具请求只能进一步缩小限制。
+- JDBC 会启用只读连接和预编译参数；生产环境仍建议为连接配置数据库原生只读账号。
+- JDBC 能追溯到源表/源列的结果会按“手工规则 > 自动敏感模板 > 默认可见”脱敏；无法追溯来源的表达式和派生列会返回安全遮罩。
+- 查询审计只保存 SQL 摘要 hash、连接、耗时、行数、截断状态和脱敏错误信息，不保存原始 SQL、参数或结果。
 
 ## MCP 写入与 DDL
 

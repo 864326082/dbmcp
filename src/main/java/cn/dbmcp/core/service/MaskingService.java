@@ -7,6 +7,8 @@ import cn.dbmcp.core.model.MaskRule;
 import cn.dbmcp.core.model.MaskScopeType;
 import cn.dbmcp.core.model.MaskTemplate;
 import cn.dbmcp.core.model.PreviewData;
+import cn.dbmcp.core.model.QueryColumn;
+import cn.dbmcp.core.model.QueryResult;
 import cn.dbmcp.core.model.RuleOrigin;
 import cn.dbmcp.core.model.SensitiveMatch;
 import cn.dbmcp.core.model.SensitiveType;
@@ -24,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 
 public final class MaskingService {
+    public static final String UNTRACEABLE_QUERY_VALUE = "[已隐藏：无法确认来源]";
+
     private final MaskRuleResolver resolver = new MaskRuleResolver();
     private final SensitiveColumnMatcher sensitiveColumnMatcher = new SensitiveColumnMatcher();
 
@@ -126,6 +130,116 @@ public final class MaskingService {
 
         PreviewData previewData = new PreviewData(visibleColumns, maskedRows, countAutoSensitive(states));
         return new TableMaskOverview(databaseName, schemaName, tableName, states, previewData);
+    }
+
+    /**
+     * Applies the same masking precedence to an arbitrary JDBC result set.
+     * Direct result columns use JDBC source provenance; derived columns are
+     * hidden because their values cannot be safely associated with a source
+     * column rule.
+     */
+    public QueryResult applyQueryMasking(QueryResult rawResult,
+                                         List<MaskRule> rules,
+                                         String defaultDatabaseName,
+                                         SensitiveColumnSettings sensitiveColumnSettings,
+                                         boolean autoSensitiveMaskEnabled) {
+        return applyQueryMasking(
+                rawResult,
+                rules,
+                defaultDatabaseName,
+                null,
+                sensitiveColumnSettings,
+                autoSensitiveMaskEnabled
+        );
+    }
+
+    public QueryResult applyQueryMasking(QueryResult rawResult,
+                                         List<MaskRule> rules,
+                                         String defaultDatabaseName,
+                                         String defaultSchemaName,
+                                         SensitiveColumnSettings sensitiveColumnSettings,
+                                         boolean autoSensitiveMaskEnabled) {
+        if (rawResult == null || rawResult.columns().isEmpty()) {
+            return rawResult == null ? new QueryResult(List.of(), List.of(), false, "", 0L, 0L) : rawResult;
+        }
+
+        List<MaskRule> safeRules = rules == null ? List.of() : rules;
+        List<QueryColumn> outputColumns = new ArrayList<>();
+        Map<String, MaskRule> effectiveRules = new LinkedHashMap<>();
+        Map<String, String> hiddenReasons = new LinkedHashMap<>();
+
+        for (QueryColumn column : rawResult.columns()) {
+            if (!column.sourceTraceable()) {
+                outputColumns.add(column.withMasking(true, "派生列或来源不可追溯"));
+                hiddenReasons.put(column.label(), UNTRACEABLE_QUERY_VALUE);
+                continue;
+            }
+
+            String databaseName = firstNonBlank(column.sourceCatalog(), defaultDatabaseName);
+            String schemaName = firstNonBlank(column.sourceSchema(), defaultSchemaName);
+            String tableName = column.sourceTable();
+            String sourceColumnName = column.sourceColumn();
+            MaskRule manualRule = resolver.resolve(safeRules, databaseName, schemaName, tableName, sourceColumnName).orElse(null);
+            if (manualRule != null) {
+                boolean visible = manualRule.visible() && manualRule.maskMode() != MaskMode.DENY;
+                if (!visible) {
+                    continue;
+                }
+                effectiveRules.put(column.label(), manualRule);
+                outputColumns.add(column.withMasking(manualRule.maskMode() != MaskMode.ALLOW, "手工规则"));
+                continue;
+            }
+
+            if (autoSensitiveMaskEnabled) {
+                SensitiveMatch sensitiveMatch = sensitiveColumnMatcher.findMatch(
+                        databaseName,
+                        schemaName,
+                        tableName,
+                        sourceColumnName,
+                        sensitiveColumnSettings
+                ).orElse(null);
+                if (sensitiveMatch != null) {
+                    MaskRule autoRule = autoMaskRule(
+                            databaseName,
+                            schemaName,
+                            tableName,
+                            sourceColumnName,
+                            sensitiveMatch.sensitiveType()
+                    );
+                    effectiveRules.put(column.label(), autoRule);
+                    outputColumns.add(column.withMasking(true, "自动敏感列：" + safeText(sensitiveMatch.matchedKeyword())));
+                    continue;
+                }
+            }
+
+            outputColumns.add(column.withMasking(false, null));
+        }
+
+        List<Map<String, Object>> outputRows = new ArrayList<>();
+        for (Map<String, Object> rawRow : rawResult.rows()) {
+            Map<String, Object> outputRow = new LinkedHashMap<>();
+            for (QueryColumn column : outputColumns) {
+                Object rawValue = previewValue(rawRow, column.label());
+                Object value;
+                if (hiddenReasons.containsKey(column.label())) {
+                    value = rawValue == null ? null : hiddenReasons.get(column.label());
+                } else {
+                    MaskRule rule = effectiveRules.get(column.label());
+                    value = rule == null ? rawValue : resolver.applyMask(rule, rawValue);
+                }
+                outputRow.put(column.label(), normalizePreviewValue(value));
+            }
+            outputRows.add(outputRow);
+        }
+
+        return new QueryResult(
+                outputColumns,
+                outputRows,
+                rawResult.truncated(),
+                rawResult.truncationReason(),
+                rawResult.durationMillis(),
+                estimateResultBytes(outputRows)
+        );
     }
 
     static Object previewValue(Map<String, Object> row, String columnName) {
@@ -322,6 +436,26 @@ public final class MaskingService {
                 null,
                 "default allow"
         );
+    }
+
+    private String firstNonBlank(String primary, String fallback) {
+        return primary != null && !primary.isBlank() ? primary : fallback;
+    }
+
+    private String safeText(String value) {
+        return value == null || value.isBlank() ? "命中敏感规则" : value;
+    }
+
+    private long estimateResultBytes(List<Map<String, Object>> rows) {
+        long total = 0L;
+        for (Map<String, Object> row : rows) {
+            for (Object value : row.values()) {
+                if (value != null) {
+                    total += value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                }
+            }
+        }
+        return total;
     }
 
     private record ColumnEvaluation(ColumnMetadata columnMetadata,
