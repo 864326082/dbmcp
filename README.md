@@ -319,7 +319,7 @@ D:\apache-maven-3.9.14\bin\mvn.cmd -q -Pwindows-installer -DskipTests package
 ```
 
 Expected release output:
-- `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`
+- `D:\CodexProjects\dbmcp\target\installer\dbmcp-0.1.5.msi`
 
 Notes:
 - the installer embeds Java 21 and does not rely on an employee-managed JRE
@@ -327,8 +327,8 @@ Notes:
 - installed desktop builds should start from the Start menu entry for `dbmcp`
 - installed MCP exports should prefer the packaged `dbmcp-mcp.exe`
 - `target\dbmcp.cmd` and `target\dbmcp-mcp.cmd` remain development-time launchers
-- the current release artifact on this machine is `D:\CodexsProjects\dbmcp\target\installer\dbmcp-0.1.4.msi`
-- the current verified install target is `D:\dbmcp`
+- the current release artifact on this machine is `D:\CodexProjects\dbmcp\target\installer\dbmcp-0.1.5.msi`
+- the current verified per-user install target is `C:\Users\LeeTo\AppData\Local\dbmcp`
 
 Automatic masking additions in the current build:
 - name-like columns only auto-match within configured scope rules; the default `NAME` scope is `BIZ_*`.`name` and `SYS_USER`.`name`

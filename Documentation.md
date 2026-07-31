@@ -14,6 +14,16 @@ Last updated: 2026-07-31
 - Local state store: SQLite
 - MCP transport: stdio JSON-RPC
 
+## 2026-07-31 Release Upgrade
+
+- Release version: `0.1.5`.
+- Installer: `D:\CodexProjects\dbmcp\target\installer\dbmcp-0.1.5.msi`.
+- Installer SHA256: `7CF64AE25E805AF9805737BF7F323FB2D5D77BAECBE33EC279BC321AC21D5AF9`.
+- Verified per-user install: `C:\Users\LeeTo\AppData\Local\dbmcp`.
+- Before installation, back up `%USERPROFILE%\.dbmcp\dbmcp.sqlite` and `master.key` together; this run's backup is `C:\Users\LeeTo\Desktop\dbmcp-backup-20260731-122915`.
+- After upgrading, re-export MCP settings from the installed desktop app because clients may still reference a previous launcher path.
+- Query authorization remains off by default and independent of MCP write authorization; enable both the global and connection-level query switches before using `execute_query_sql`.
+
 ## Validation Commands
 
 - In shells that do not inherit Java automatically:

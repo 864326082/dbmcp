@@ -164,3 +164,16 @@ Active objective: add a safe, masked, relational read-only SQL MCP path so AI cl
 - Direct JDBC result columns use source provenance for masking; untraceable expressions are hidden with `[已隐藏：无法确认来源]`.
 - `mvn -q -DskipTests compile` and `mvn -q test` pass locally; the launcher smoke test now consumes child-process output concurrently so the expanded `tools/list` response cannot self-deadlock on Windows pipes.
 - Remaining release work is a live PostgreSQL/MySQL query smoke and a manual JavaFX check of the new query settings dialog.
+
+## 2026-07-31 Release Upgrade
+
+- [x] Back up `%USERPROFILE%\.dbmcp\dbmcp.sqlite` and `master.key` before installation
+- [x] Bump the release version to `0.1.5`
+- [x] Build and verify the `0.1.5` app-image and Windows MSI
+- [x] Upgrade the local per-user installation and verify the installed MCP handshake
+- [x] Verify the installed tool list includes `validate_query_sql` and `execute_query_sql`
+- [ ] Re-export MCP configuration from the installed desktop app into each IDE/client
+- [ ] Run a live PostgreSQL/MySQL query smoke and a manual JavaFX check of query settings
+
+Release artifact: `target\installer\dbmcp-0.1.5.msi`, SHA256 `7CF64AE25E805AF9805737BF7F323FB2D5D77BAECBE33EC279BC321AC21D5AF9`.
+Installed target: `C:\Users\LeeTo\AppData\Local\dbmcp`.

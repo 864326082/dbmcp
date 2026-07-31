@@ -582,3 +582,23 @@ Last updated: 2026-07-31
   - Use `LeeTom208` as the copyright holder, matching the configured Git author identity on this workstation.
   - Keep the README wording minimal and expose the same license through Maven metadata.
 - Validation: not run; this change only adds repository/license metadata and does not affect runtime behavior.
+
+### 2026-07-31 - 0.1.5 AI SQL query release packaging and local upgrade
+
+- Goal: package the completed read-only SQL MCP feature and upgrade the existing local installation without losing profiles, masking rules, or encrypted connection credentials.
+- Actions:
+  - Stopped the four running legacy `dbmcp-mcp.exe` processes before taking the user-data backup.
+  - Backed up `%USERPROFILE%\.dbmcp\dbmcp.sqlite` and `master.key` to `C:\Users\LeeTo\Desktop\dbmcp-backup-20260731-122915`.
+  - Bumped `pom.xml` from `0.1.4` to `0.1.5`; the filtered build metadata reports `version=0.1.5`.
+  - Built the app-image and MSI with the existing `windows-installer` profile and stable upgrade UUID.
+  - Installed `target\installer\dbmcp-0.1.5.msi` per-user; the installed launchers are under `C:\Users\LeeTo\AppData\Local\dbmcp`.
+- Validation:
+  - `mvn -q -DskipTests compile` passed.
+  - `mvn -q test` passed on the third run: 125 tests, 1 skipped. Two earlier runs showed different JavaFX timing failures and were treated as transient environment flakiness.
+  - Packaged launcher smoke passed, including MCP initialize/tools/list/shutdown.
+  - Installed launcher smoke passed with exit code 0 and empty stderr; `tools/list` includes `validate_query_sql` and `execute_query_sql`.
+  - MSI installation returned exit code 0; installed GUI and MCP launcher file versions are both `0.1.5`.
+- Outcomes:
+  - Installer: `D:\CodexProjects\dbmcp\target\installer\dbmcp-0.1.5.msi`.
+  - SHA256: `7CF64AE25E805AF9805737BF7F323FB2D5D77BAECBE33EC279BC321AC21D5AF9`.
+- Follow-up: re-export MCP configuration from the new installed app, enable the global and connection query gates explicitly, then perform one real PostgreSQL/MySQL query smoke. The live database smoke remains unverified because the configured database endpoints were previously unreachable.
