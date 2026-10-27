@@ -1,6 +1,15 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Implement.md
 
+### 2026-10-27 - publish 0.1.5 to GitHub
+
+- Compared live GitHub master (`3d0007d`) and latest release (`0.1.4`) with local master (`f8c79c3`): two unpublished commits, 32 changed files, 2,285 insertions and 38 deletions.
+- Re-ran `mvn -o -q test` with JDK `D:\Program Files\jdk-21.0.10+7` and Maven `D:\Program Files\apache-maven-3.8.4`: 125 tests, 3 JavaFX failures, 1 skipped. The maintainer explicitly requested publication despite the unresolved failures based on local usage.
+- Used GitHub CLI device login and the existing local proxy to push master and tag `0.1.5`, upload the existing MSI, and publish a normal release. No source changes were made for publication.
+- Verified public release status, uploaded asset size (101,765,704 bytes), and GitHub SHA256 `7CF64AE25E805AF9805737BF7F323FB2D5D77BAECBE33EC279BC321AC21D5AF9` against the local MSI.
+- Release notes disclose the current GUI test failures and outstanding live query/manual settings verification. Nine unrelated untracked Codex files were left untouched.
+- Release: https://github.com/864326082/dbmcp/releases/tag/0.1.5; release tag commit: `f8c79c3`.
+
 Last updated: 2026-07-31
 
 ## Current Implementation Map

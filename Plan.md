@@ -1,7 +1,7 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Plan.md
 
-Last updated: 2026-07-31
+Last updated: 2026-10-27
 
 ## Current Status
 
@@ -177,3 +177,12 @@ Active objective: add a safe, masked, relational read-only SQL MCP path so AI cl
 
 Release artifact: `target\installer\dbmcp-0.1.5.msi`, SHA256 `7CF64AE25E805AF9805737BF7F323FB2D5D77BAECBE33EC279BC321AC21D5AF9`.
 Installed target: `C:\Users\LeeTo\AppData\Local\dbmcp`.
+
+## 2026-10-27 GitHub Release
+
+- Published `0.1.5` at https://github.com/864326082/dbmcp/releases/tag/0.1.5 after the maintainer explicitly approved shipping the locally used build.
+- Pushed commits `2992ada` and `f8c79c3`; tag `0.1.5` targets `f8c79c3`.
+- Uploaded `dbmcp-0.1.5.msi` (101,765,704 bytes); GitHub asset SHA256 matches the local packaging record above.
+- Current regression run: 125 tests, 3 failures, 1 skipped. All failures are in `MainWindowSmokeTest` (blank/fixed SQL Server catalog navigation and invalid scope-rule warning); root cause remains unconfirmed.
+- Follow-up: investigate these GUI regressions and complete the live PostgreSQL/MySQL query smoke plus manual query-settings check. These remain open after publication.
+- Nine untracked Codex application files were excluded from the release commits and left untouched.

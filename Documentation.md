@@ -1,7 +1,14 @@
 ﻿<!-- Managed by $project-memory-bootstrap -->
 # Documentation.md
 
-Last updated: 2026-07-31
+Last updated: 2026-10-27
+
+## 2026-10-27 GitHub Publication
+
+- Public release: https://github.com/864326082/dbmcp/releases/tag/0.1.5; tag points to `f8c79c3`.
+- Published asset `dbmcp-0.1.5.msi` is 101,765,704 bytes; GitHub asset digest matches SHA256 `7CF64AE25E805AF9805737BF7F323FB2D5D77BAECBE33EC279BC321AC21D5AF9`.
+- Publication was explicitly approved by the maintainer despite three unresolved JavaFX regression failures in the current 125-test run (one additional test skipped). See `Plan.md` for remaining validation work.
+- This workstation currently has the JDK/Maven paths used in the July implementation notes, rather than the original bootstrap paths: `D:\Program Files\jdk-21.0.10+7` and `D:\Program Files\apache-maven-3.8.4\bin\mvn.cmd`.
 
 ## Durable Project Facts
 
